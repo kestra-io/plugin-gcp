@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.devskiller.friendly_id.FriendlyId;
+import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
@@ -526,6 +528,48 @@ class TriggerTest extends AbstractFlociGcpTest {
 
         assertThat(triggeredNames(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue())), contains(endsWith("/a.yml"), endsWith("/b.yml")));
         assertThat(triggeredNames(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue())), contains(endsWith("/c.yml")));
+        assertThat(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue()).isPresent(), is(false));
+    }
+
+    @Test
+    void shouldDetectDeferredUpdatesAcrossListingPages() throws Exception {
+        String prefix = "trigger/paged-updates/" + IdUtils.create() + "/";
+        cleanupPrefixes.add(prefix);
+        String first = prefix + "0000";
+        String last = prefix + "1000";
+        var content = new byte[] { 1 };
+        for (int index = 0; index <= 1000; index++) {
+            storage.create(BlobInfo.newBuilder(bucket, prefix + String.format(Locale.ROOT, "%04d", index)).build(), content);
+        }
+
+        Trigger trigger = Trigger.builder()
+            .id(TriggerTest.class.getSimpleName() + IdUtils.create())
+            .type(Trigger.class.getName())
+            .from(Property.ofValue("gs://" + bucket + "/" + prefix))
+            .on(Property.ofValue(StatefulTriggerInterface.On.UPDATE))
+            .maxFiles(Property.ofValue(1))
+            .build();
+        var context = TestsUtils.mockTrigger(runContextFactory, trigger);
+        assertThat(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue()).isPresent(), is(false));
+
+        var originalFirst = storage.get(bucket, first);
+        var updatedFirst = storage.create(BlobInfo.newBuilder(bucket, first).build(), new byte[] { 2 });
+        assertThat(updatedFirst.getGeneration(), not(is(originalFirst.getGeneration())));
+        var originalLast = storage.get(bucket, last);
+        var updatedLast = storage.update(originalLast.toBuilder().setMetadata(Map.of("updated", "true")).build());
+        assertThat(updatedLast.getGeneration(), is(originalLast.getGeneration()));
+        assertThat(updatedLast.getMetageneration(), greaterThan(originalLast.getMetageneration()));
+
+        var firstPage = storage.list(bucket, Storage.BlobListOption.prefix(prefix), Storage.BlobListOption.pageSize(1000));
+        assertThat(firstPage.hasNextPage(), is(true));
+        assertThat(firstPage.getValues().iterator().next().getGeneration(), is(updatedFirst.getGeneration()));
+        var listedLast = firstPage.getNextPage().getValues().iterator().next();
+        assertThat(listedLast.getName(), is(last));
+        assertThat(listedLast.getGeneration(), is(updatedLast.getGeneration()));
+        assertThat(listedLast.getMetageneration(), is(updatedLast.getMetageneration()));
+
+        assertThat(triggeredNames(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue())), contains(first));
+        assertThat(triggeredNames(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue())), contains(last));
         assertThat(evaluateAndTrackStorage(trigger, context.getKey(), context.getValue()).isPresent(), is(false));
     }
 

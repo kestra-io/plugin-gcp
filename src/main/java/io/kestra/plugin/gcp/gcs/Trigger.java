@@ -189,8 +189,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             // No limit on the listing: maxFiles applies to the files that fire, after comparing them with the state.
             var blobs = StreamSupport.stream(listTask.iterator(connection, rFrom, runContext), false)
                 .filter(blob -> listTask.filter(blob, rRegExp, Filter.FILES))
-                .toList();
-            if (blobs.isEmpty()) {
+                .iterator();
+            if (!blobs.hasNext()) {
                 return Optional.empty();
             }
 
@@ -205,7 +205,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
 
             var skipped = 0;
 
-            for (var blob : blobs) {
+            while (blobs.hasNext()) {
+                var blob = blobs.next();
                 var uri = "gs://" + blob.getBucket() + "/" + blob.getName();
                 var version = String
                     .format("generation:%d_metageneration:%d", Objects.requireNonNullElse(blob.getGeneration(), 0L), Objects.requireNonNullElse(blob.getMetageneration(), 0L));
