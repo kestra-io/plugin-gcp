@@ -182,7 +182,7 @@ class BigQueryTransientErrorTest {
         );
 
         assertThat(job.getJobId().getJob(), is("job_backend_error"));
-        Mockito.verify(connection, Mockito.times(2)).create(Mockito.any(JobInfo.class));
+        Mockito.verify(connection, Mockito.times(2)).create(jobInfo);
     }
 
     @Test
