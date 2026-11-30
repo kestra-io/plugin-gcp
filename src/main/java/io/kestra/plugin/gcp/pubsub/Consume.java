@@ -231,6 +231,8 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             };
             var subscriber = Subscriber.newBuilder(subscriptionName, receiver)
                 .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+                .setEnableOpenTelemetryTracing(runContext.render(enableOpenTelemetryTracing).as(Boolean.class).orElse(true))
+                .setOpenTelemetry(runContext.traces().getOpenTelemetry())
                 .build();
 
             this.trackConsumer(subscriber, latch, runContext.logger());

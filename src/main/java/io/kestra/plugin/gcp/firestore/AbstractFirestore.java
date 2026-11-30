@@ -5,6 +5,7 @@ import java.util.Map;
 
 import com.google.cloud.firestore.CollectionReference;
 import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.FirestoreOpenTelemetryOptions;
 import com.google.cloud.firestore.FirestoreOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
@@ -42,12 +43,25 @@ abstract class AbstractFirestore extends AbstractTask {
     @PluginProperty(group = "advanced")
     protected Property<String> databaseId = Property.ofValue("(default)");
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     Firestore connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
+        boolean rEnableOpenTelemetryTracing = runContext.render(enableOpenTelemetryTracing).as(Boolean.class).orElse(true);
+        var openTelemetryOption = rEnableOpenTelemetryTracing ?
+            FirestoreOpenTelemetryOptions.newBuilder().setOpenTelemetry(runContext.traces().getOpenTelemetry()).build() :
+            FirestoreOpenTelemetryOptions.newBuilder().build();
         return FirestoreOptions.newBuilder()
             .setCredentials(this.credentials(runContext))
             .setProjectId(runContext.render(projectId).as(String.class).orElse(null))
             .setDatabaseId(runContext.render(databaseId).as(String.class).orElse("(default)"))
             .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
+            .setOpenTelemetryOptions(openTelemetryOption)
             .build()
             .getService();
     }

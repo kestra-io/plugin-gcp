@@ -116,6 +116,14 @@ public class Trigger extends AbstractTrigger
     @PluginProperty(group = "execution")
     private final Duration interval = Duration.ofSeconds(60);
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     @Override
     public Duration getInterval() {
         return this.interval;

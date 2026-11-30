@@ -35,6 +35,10 @@ public class SpannerService {
             optionsBuilder.setCredentials(CredentialService.connection(runContext, connection).credentials());
         }
 
+        if (runContext.render(connection.getEnableOpenTelemetryTracing()).as(Boolean.class).orElse(true)) {
+            optionsBuilder.setOpenTelemetry(runContext.traces().getOpenTelemetry());
+        }
+
         return optionsBuilder.build().getService();
     }
 

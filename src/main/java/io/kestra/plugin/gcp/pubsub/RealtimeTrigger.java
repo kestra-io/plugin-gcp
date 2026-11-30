@@ -155,6 +155,14 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
     private Property<SerdeType> serdeType = Property.ofValue(SerdeType.STRING);
 
     @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
+    @Builder.Default
     @Getter(AccessLevel.NONE)
     private final AtomicBoolean isActive = new AtomicBoolean(true);
 
@@ -178,6 +186,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
             .maxRecords(this.maxRecords)
             .maxDuration(this.maxDuration)
             .serdeType(this.serdeType)
+            .enableOpenTelemetryTracing(this.enableOpenTelemetryTracing)
             .build();
 
         return Flux.from(publisher(task, conditionContext.getRunContext()))

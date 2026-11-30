@@ -15,10 +15,7 @@ import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
-import lombok.EqualsAndHashCode;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.ToString;
+import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 @SuperBuilder
@@ -54,6 +51,14 @@ public abstract class AbstractSpanner extends Task implements GcpInterface, Span
     @Schema(title = "The Spanner database ID")
     @PluginProperty(group = "connection")
     protected Property<String> databaseId;
+
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
 
     @Schema(
         title = "Spanner emulator host (`host:port`), for local testing only",
