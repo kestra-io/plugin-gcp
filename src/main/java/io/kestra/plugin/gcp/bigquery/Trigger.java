@@ -122,6 +122,14 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @PluginProperty(group = "execution")
     private Property<FetchType> fetchType = Property.ofValue(FetchType.NONE);
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    private Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
@@ -147,6 +155,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .store(this.store)
             .fetchType(this.fetchType)
             .fetchOne(this.fetchOne)
+            .enableOpenTelemetryTracing(this.enableOpenTelemetryTracing)
             .build();
         this.trackTask(task);
 

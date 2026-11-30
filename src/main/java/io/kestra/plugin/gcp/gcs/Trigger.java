@@ -185,7 +185,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .build();
 
         var conn = listTask.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, listTask.getProjectId())) {
+        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, listTask.getProjectId(), listTask.getEnableOpenTelemetryTracing())) {
             var rFrom = AbstractGcs.encode(runContext, runContext.render(from).as(String.class).orElse(null));
             var rRegExp = runContext.render(regExp).as(String.class).orElse(null);
             var rMaxFiles = runContext.render(maxFiles).as(Integer.class).orElse(25);

@@ -11,16 +11,15 @@ import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
-import lombok.EqualsAndHashCode;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.ToString;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 @SuperBuilder
@@ -31,12 +30,20 @@ import lombok.experimental.SuperBuilder;
 public abstract class AbstractGcs extends AbstractTask {
     private static final Pattern SCHEME_AUTH_PATTERN = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*://[^/]*)(/.*)?$");
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     Storage connection(RunContext runContext) throws IOException, IllegalVariableEvaluationException {
-        return storage(runContext, this.gcpConnection(runContext), projectId);
+        return storage(runContext, this.gcpConnection(runContext), projectId, enableOpenTelemetryTracing);
     }
 
     // The caller closes the proxy factory of `conn` (GcpClientProxy.scope) once the Storage is closed.
-    static Storage storage(RunContext runContext, GcpConnection conn, Property<String> projectId) throws IllegalVariableEvaluationException {
+    static Storage storage(RunContext runContext, GcpConnection conn, Property<String> projectId, Property<Boolean> enableOpenTelemetryTracing) throws IllegalVariableEvaluationException {
         var options = StorageOptions
             .newBuilder()
             .setCredentials(conn.credentials())
@@ -44,6 +51,9 @@ public abstract class AbstractGcs extends AbstractTask {
             .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()));
         if (GcpClientProxy.hasProxy(conn)) {
             options.setTransportOptions(GcpClientProxy.httpTransportOptions(conn));
+        }
+        if (runContext.render(enableOpenTelemetryTracing).as(Boolean.class).orElse(true)) {
+            options.setOpenTelemetry(runContext.traces().getOpenTelemetry());
         }
         return options.build().getService();
     }
