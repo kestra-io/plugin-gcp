@@ -66,7 +66,7 @@ final class GcsTestConnections {
                 // static AbstractGcs.storage(...), which the per-instance connection() stub cannot intercept.
                 if (STORAGE_OWNER.get() == null) {
                     storageMock = Mockito.mockStatic(AbstractGcs.class, Mockito.CALLS_REAL_METHODS);
-                    storageMock.when(() -> AbstractGcs.storage(Mockito.any(RunContext.class), Mockito.any(GcpConnection.class), Mockito.any()))
+                    storageMock.when(() -> AbstractGcs.storage(Mockito.any(RunContext.class), Mockito.any(GcpConnection.class), Mockito.any(), Mockito.any()))
                         .thenAnswer(invocation -> flociStorage(invocation.getArgument(0), invocation.getArgument(2)));
                     STORAGE_OWNER.set(this);
                 }

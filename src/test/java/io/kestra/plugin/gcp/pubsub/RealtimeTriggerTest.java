@@ -23,6 +23,9 @@ import jakarta.inject.Inject;
 import reactor.core.publisher.Mono;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.aMapWithSize;
+import static org.hamcrest.Matchers.hasEntry;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -81,7 +84,11 @@ class RealtimeTriggerTest extends AbstractFlociGcpTest {
 
             Map<String, Object> variables = execution.getTrigger().getVariables();
             assertThat(new String((byte[]) variables.get("data"), StandardCharsets.UTF_8), is("Hello World"));
-            assertThat(variables.get("attributes"), is(Map.of("source", "realtime-trigger-test")));
+            @SuppressWarnings("unchecked")
+            Map<String, String> attributes = (Map<String, String>) variables.get("attributes");
+            assertThat(attributes, is(aMapWithSize(2)));
+            assertThat(attributes, hasEntry("source", "realtime-trigger-test"));
+            assertThat(attributes, hasKey("googclient_traceparent"));
 
             triggerCleanup.close();
 

@@ -28,8 +28,9 @@ import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.anEmptyMap;
+import static org.hamcrest.Matchers.aMapWithSize;
 import static org.hamcrest.Matchers.emptyString;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
@@ -108,12 +109,15 @@ class TriggerTest extends AbstractFlociGcpTest {
                 .filter(message -> "Hello World".equals(messageData(message.getData())))
                 .toList();
             assertThat(messageWithPayload, hasSize(1));
-            assertThat(messageWithPayload.getFirst().getAttributes(), anEmptyMap());
+            assertThat(messageWithPayload.getFirst().getAttributes(), is(aMapWithSize(1)));
+            assertThat(messageWithPayload.getFirst().getAttributes(), hasKey("googclient_traceparent"));
 
             var messageWithAttributes = consumedMessages.stream()
-                .filter(message -> Map.of("key", "value").equals(message.getAttributes()))
+                .filter(message -> "value".equals(message.getAttributes().get("key")))
                 .toList();
             assertThat(messageWithAttributes, hasSize(1));
+            assertThat(messageWithAttributes.getFirst().getAttributes(), is(aMapWithSize(2)));
+            assertThat(messageWithAttributes.getFirst().getAttributes(), hasKey("googclient_traceparent"));
             assertThat(messageData(messageWithAttributes.getFirst().getData()), is(emptyString()));
 
             // This checks the current backlog after ack; it does not prove long-term redelivery safety.

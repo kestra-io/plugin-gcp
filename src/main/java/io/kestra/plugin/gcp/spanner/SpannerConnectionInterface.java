@@ -12,4 +12,5 @@ public interface SpannerConnectionInterface extends GcpInterface {
     Property<String> getInstanceId();
     Property<String> getDatabaseId();
     Property<String> getEmulatorHost();
+    Property<Boolean> getEnableOpenTelemetryTracing();
 }
