@@ -6,11 +6,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
 
@@ -21,16 +19,15 @@ import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
-import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.gcp.gcs.models.Blob;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Min;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 import static io.kestra.core.models.triggers.StatefulTriggerService.*;
-import static io.kestra.core.utils.Rethrow.throwFunction;
 
 @SuperBuilder
 @ToString
@@ -98,8 +95,6 @@ import static io.kestra.core.utils.Rethrow.throwFunction;
     }
 )
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, GcpInterface, ListInterface, ActionInterface, StatefulTriggerInterface {
-    private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
-
     @Builder.Default
     private final Duration interval = Duration.ofSeconds(60);
 
@@ -158,12 +153,12 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(
         title = "Max files",
         description = """
-            The maximum number of files to process per evaluation. The remaining new or updated files are processed on later evaluations.
+            The maximum number of files to process per evaluation. The remaining new or updated files are processed on later evaluations. Defaults to 25, minimum 1.
             """
     )
     @Builder.Default
     @PluginProperty(group = "execution")
-    private Property<Integer> maxFiles = Property.ofValue(25);
+    private Property<@Min(1) Integer> maxFiles = Property.ofValue(25);
 
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
@@ -211,7 +206,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 var version = String
                     .format("generation:%d_metageneration:%d", Objects.requireNonNullElse(blob.getGeneration(), 0L), Objects.requireNonNullElse(blob.getMetageneration(), 0L));
 
-                Instant modifiedAt = Optional.ofNullable(blob.getUpdateTimeOffsetDateTime())
+                var modifiedAt = Optional.ofNullable(blob.getUpdateTimeOffsetDateTime())
                     .map(OffsetDateTime::toInstant)
                     .orElse(Instant.now());
 

@@ -30,6 +30,7 @@ import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.StatefulTriggerInterface;
+import io.kestra.core.models.validations.ModelValidator;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.storages.StorageInterface;
 import io.kestra.core.tenant.TenantService;
@@ -57,6 +58,9 @@ class TriggerTest extends AbstractFlociGcpTest {
 
     @Inject
     private StorageInterface storageInterface;
+
+    @Inject
+    private ModelValidator modelValidator;
 
     @Value("${kestra.tasks.gcs.bucket}")
     private String bucket;
@@ -506,6 +510,17 @@ class TriggerTest extends AbstractFlociGcpTest {
         assertThat(triggeredName, is(sourceName));
         assertThat(storage.get(bucket, sourceName), nullValue());
         assertThat(storage.get(bucket, unrelatedName), notNullValue());
+    }
+
+    @Test
+    void shouldRejectMaxFilesBelowOne() {
+        var builder = Trigger.builder()
+            .id("watch")
+            .type(Trigger.class.getName())
+            .from(Property.ofValue("gs://" + bucket + "/in/"));
+
+        assertThat(modelValidator.isValid(builder.maxFiles(Property.ofValue(1)).build()).isPresent(), is(false));
+        assertThat(modelValidator.isValid(builder.maxFiles(Property.ofValue(0)).build()).isPresent(), is(true));
     }
 
     @Test
