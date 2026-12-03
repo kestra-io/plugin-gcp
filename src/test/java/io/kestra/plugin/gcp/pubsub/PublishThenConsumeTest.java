@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -239,6 +240,56 @@ class PublishThenConsumeTest extends AbstractFlociGcpTest {
                 .toList();
             assertThat(messageWithAttributes, hasSize(1));
             assertThat(messageData(messageWithAttributes.getFirst().getData()), is(emptyString()));
+
+            resources.assertSubscriptionAcknowledged(subscription);
+        }
+    }
+
+    @Test
+    void consumeStopsAtMaxRecordsWithBacklog() throws Exception {
+        try (
+            var connections = PubSubTestConnections.open(FLOCI_GCP.getEmulatorHost());
+            var resources = PubSubTestUtils.forFloci(project, connections)
+        ) {
+            var topic = resources.createTopic();
+            var subscription = resources.createSubscription(topic);
+
+            var publish = Publish.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .from(
+                    List.of(
+                        Message.builder().data("1").build(),
+                        Message.builder().data("2").build(),
+                        Message.builder().data("3").build(),
+                        Message.builder().data("4").build(),
+                        Message.builder().data("5").build()
+                    )
+                )
+                .build();
+            assertThat(publish.run(runContextFactory.of()).getMessagesCount(), is(5));
+
+            var firstConsume = Consume.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .subscription(Property.ofValue(subscription))
+                .maxRecords(Property.ofValue(1))
+                .build();
+            var firstOutput = firstConsume.run(runContextFactory.of());
+            resources.registerCleanup(() -> storageInterface.delete(TenantService.MAIN_TENANT, null, firstOutput.getUri()));
+            assertThat(firstOutput.getCount(), is(1));
+
+            // the 4 other messages were not acked, so they are still in the subscription
+            var secondConsume = Consume.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .subscription(Property.ofValue(subscription))
+                .maxRecords(Property.ofValue(4))
+                .maxDuration(Property.ofValue(Duration.ofSeconds(30)))
+                .build();
+            var secondOutput = secondConsume.run(runContextFactory.of());
+            resources.registerCleanup(() -> storageInterface.delete(TenantService.MAIN_TENANT, null, secondOutput.getUri()));
+            assertThat(secondOutput.getCount(), is(4));
 
             resources.assertSubscriptionAcknowledged(subscription);
         }

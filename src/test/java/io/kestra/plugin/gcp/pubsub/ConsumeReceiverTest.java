@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import com.google.cloud.pubsub.v1.AckReplyConsumer;
-import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.protobuf.ByteString;
 import com.google.pubsub.v1.PubsubMessage;
 
@@ -33,12 +32,12 @@ class ConsumeReceiverTest {
         var total = new AtomicInteger();
         var latch = new CountDownLatch(1);
         var threadException = new AtomicReference<Exception>();
-        MessageReceiver receiver = Consume.builder().build()
+        var receiver = Consume.builder().build()
             .receiver(output, SerdeType.STRING, 1, null, ZonedDateTime.now(), total, latch, threadException);
 
         var first = mock(AckReplyConsumer.class);
         receiver.receiveMessage(message("1"), first);
-        int sizeAfterFirst = output.size();
+        var sizeAfterFirst = output.size();
 
         // already pulled by the subscriber before it stopped
         var second = mock(AckReplyConsumer.class);
@@ -61,7 +60,7 @@ class ConsumeReceiverTest {
         var output = new ByteArrayOutputStream();
         var total = new AtomicInteger();
         var latch = new CountDownLatch(1);
-        MessageReceiver receiver = Consume.builder().build()
+        var receiver = Consume.builder().build()
             .receiver(output, SerdeType.STRING, 0, null, ZonedDateTime.now(), total, latch, new AtomicReference<>());
 
         var consumer = mock(AckReplyConsumer.class);
@@ -79,7 +78,7 @@ class ConsumeReceiverTest {
         var output = new ByteArrayOutputStream();
         var total = new AtomicInteger();
         var latch = new CountDownLatch(1);
-        MessageReceiver receiver = Consume.builder().build()
+        var receiver = Consume.builder().build()
             .receiver(output, SerdeType.STRING, null, Duration.ofMinutes(1), ZonedDateTime.now(), total, latch, new AtomicReference<>());
 
         var consumer = mock(AckReplyConsumer.class);
@@ -93,7 +92,7 @@ class ConsumeReceiverTest {
 
     @Test
     void failedWriteIsNackedAndNotCounted() {
-        OutputStream failing = new OutputStream() {
+        var failing = new OutputStream() {
             @Override
             public void write(int b) throws IOException {
                 throw new IOException("disk full");
@@ -102,7 +101,7 @@ class ConsumeReceiverTest {
         var total = new AtomicInteger();
         var latch = new CountDownLatch(1);
         var threadException = new AtomicReference<Exception>();
-        MessageReceiver receiver = Consume.builder().build()
+        var receiver = Consume.builder().build()
             .receiver(failing, SerdeType.STRING, 1, null, ZonedDateTime.now(), total, latch, threadException);
 
         var consumer = mock(AckReplyConsumer.class);

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.google.api.gax.batching.FlowControlSettings;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Subscriber;
@@ -92,7 +93,7 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
     @Schema(
         title = "Max records",
-        description = "Stop after this many messages"
+        description = "Stop after this many messages; messages already pulled past the limit are nacked so Pub/Sub redelivers them. Must be 1 or more."
     )
     @PluginProperty(group = "advanced")
     private Property<Integer> maxRecords;
@@ -214,20 +215,27 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
         try (var outputFile = new BufferedOutputStream(new FileOutputStream(tempFile))) {
             AtomicReference<Exception> threadException = new AtomicReference<>();
             var latch = new CountDownLatch(1);
-            var maxDuration = runContext.render(this.maxDuration).as(Duration.class);
-            MessageReceiver receiver = this.receiver(
+            var rMaxDuration = runContext.render(this.maxDuration).as(Duration.class);
+            var rMaxRecords = runContext.render(this.maxRecords).as(Integer.class).orElse(null);
+            var receiver = this.receiver(
                 outputFile,
-                runContext.render(serdeType).as(SerdeType.class).orElseThrow(),
-                runContext.render(this.maxRecords).as(Integer.class).orElse(null),
-                maxDuration.orElse(null),
+                runContext.render(serdeType).as(SerdeType.class).orElse(SerdeType.STRING),
+                rMaxRecords,
+                rMaxDuration.orElse(null),
                 started,
                 total,
                 latch,
                 threadException
             );
-            var subscriber = Subscriber.newBuilder(subscriptionName, receiver)
-                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
-                .build();
+            var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
+                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)));
+            if (rMaxRecords != null && rMaxRecords > 0) {
+                // don't prefetch more than maxRecords: every extra message would only be nacked
+                subscriberBuilder.setFlowControlSettings(
+                    FlowControlSettings.newBuilder().setMaxOutstandingElementCount((long) rMaxRecords).build()
+                );
+            }
+            var subscriber = subscriberBuilder.build();
 
             this.trackConsumer(subscriber, latch, runContext.logger());
 
@@ -239,8 +247,8 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             subscriber.startAsync().awaitRunning();
 
             try {
-                if (maxDuration.isPresent()) {
-                    latch.await(maxDuration.get().toMillis(), TimeUnit.MILLISECONDS);
+                if (rMaxDuration.isPresent()) {
+                    latch.await(rMaxDuration.get().toMillis(), TimeUnit.MILLISECONDS);
                 } else {
                     latch.await();
                 }
@@ -274,9 +282,9 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
     MessageReceiver receiver(
         OutputStream output,
-        SerdeType serdeType,
-        Integer maxRecords,
-        Duration maxDuration,
+        SerdeType rSerdeType,
+        Integer rMaxRecords,
+        Duration rMaxDuration,
         ZonedDateTime started,
         AtomicInteger total,
         CountDownLatch latch,
@@ -284,10 +292,9 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
     ) {
         return (message, consumer) ->
         {
-            // the subscriber pulls messages ahead and calls the receiver on several threads:
-            // reserve a slot first, and hand back the messages past maxRecords so they are redelivered
-            int count = total.incrementAndGet();
-            if (maxRecords != null && count > maxRecords) {
+            // receiver runs concurrently on prefetched messages: reserve a slot, nack past maxRecords
+            var count = total.incrementAndGet();
+            if (rMaxRecords != null && count > rMaxRecords) {
                 total.decrementAndGet();
                 consumer.nack();
                 // also covers a maxRecords of 0 or less, where no message is ever handled
@@ -297,12 +304,12 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
             try {
                 synchronized (output) {
-                    FileSerde.write(output, Message.of(message, serdeType));
+                    FileSerde.write(output, Message.of(message, rSerdeType));
                 }
                 consumer.ack();
 
-                boolean maxRecordsReached = maxRecords != null && count >= maxRecords;
-                boolean maxDurationReached = maxDuration != null && ZonedDateTime.now().toEpochSecond() > started.plus(maxDuration).toEpochSecond();
+                var maxRecordsReached = rMaxRecords != null && count >= rMaxRecords;
+                var maxDurationReached = rMaxDuration != null && ZonedDateTime.now().toEpochSecond() > started.plus(rMaxDuration).toEpochSecond();
                 if (maxRecordsReached || maxDurationReached) {
                     latch.countDown();
                 }
