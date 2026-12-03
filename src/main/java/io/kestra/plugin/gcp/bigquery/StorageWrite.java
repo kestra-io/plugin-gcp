@@ -126,6 +126,14 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
     @PluginProperty(group = "advanced")
     protected Property<String> location;
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     @Override
     public Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
@@ -337,7 +345,8 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
                 runContext,
                 this.credentials(runContext),
                 runContext.render(this.projectId).as(String.class).orElse(null),
-                runContext.render(this.location).as(String.class).orElse(null)
+                runContext.render(this.location).as(String.class).orElse(null),
+                runContext.render(this.enableOpenTelemetryTracing).as(Boolean.class).orElse(true)
             );
 
             TableId tableId = BigQueryService.tableId(runContext.render(this.destinationTable).as(String.class).orElseThrow());

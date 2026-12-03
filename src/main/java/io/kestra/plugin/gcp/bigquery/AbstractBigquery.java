@@ -93,6 +93,14 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
         )
     );
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
@@ -182,17 +190,20 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
         GoogleCredentials credentials = this.credentials(runContext);
         String projectId = runContext.render(this.projectId).as(String.class).orElse(null);
         String location = runContext.render(this.location).as(String.class).orElse(null);
+        boolean enabledOpenTelemetryTracing = runContext.render(this.enableOpenTelemetryTracing).as(Boolean.class).orElse(true);
 
-        return connection(runContext, credentials, projectId, location);
+        return connection(runContext, credentials, projectId, location, enabledOpenTelemetryTracing);
     }
 
-    protected static BigQuery connection(RunContext runContext, GoogleCredentials googleCredentials, String projectId, String location) throws IllegalVariableEvaluationException {
+    protected static BigQuery connection(RunContext runContext, GoogleCredentials googleCredentials, String projectId, String location, boolean enabledOpenTelemetryTracing) throws IllegalVariableEvaluationException {
         return BigQueryOptions
             .newBuilder()
             .setCredentials(googleCredentials)
             .setProjectId(projectId)
             .setLocation(location)
             .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
+            .setEnableOpenTelemetryTracing(enabledOpenTelemetryTracing)
+            .setOpenTelemetryTracer(runContext.traces().getTracer())
             .build()
             .getService();
     }
