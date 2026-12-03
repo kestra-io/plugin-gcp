@@ -57,6 +57,24 @@ class ConsumeReceiverTest {
     }
 
     @Test
+    void zeroMaxRecordsNacksAndEndsTheConsume() {
+        var output = new ByteArrayOutputStream();
+        var total = new AtomicInteger();
+        var latch = new CountDownLatch(1);
+        MessageReceiver receiver = Consume.builder().build()
+            .receiver(output, SerdeType.STRING, 0, null, ZonedDateTime.now(), total, latch, new AtomicReference<>());
+
+        var consumer = mock(AckReplyConsumer.class);
+        receiver.receiveMessage(message("1"), consumer);
+
+        verify(consumer).nack();
+        verify(consumer, never()).ack();
+        assertThat(total.get(), is(0));
+        assertThat(output.size(), is(0));
+        assertThat(latch.getCount(), is(0L));
+    }
+
+    @Test
     void writesAndAcksEveryMessageWithoutMaxRecords() {
         var output = new ByteArrayOutputStream();
         var total = new AtomicInteger();

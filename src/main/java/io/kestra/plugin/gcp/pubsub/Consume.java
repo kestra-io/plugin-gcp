@@ -290,6 +290,8 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             if (maxRecords != null && count > maxRecords) {
                 total.decrementAndGet();
                 consumer.nack();
+                // also covers a maxRecords of 0 or less, where no message is ever handled
+                latch.countDown();
                 return;
             }
 
