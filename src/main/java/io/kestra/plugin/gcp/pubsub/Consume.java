@@ -205,6 +205,11 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             throw new IllegalArgumentException("'maxDuration' or 'maxRecords' must be set to avoid an infinite loop");
         }
 
+        var rMaxRecords = runContext.render(this.maxRecords).as(Integer.class).orElse(null);
+        if (rMaxRecords != null && rMaxRecords < 1) {
+            throw new IllegalArgumentException("'maxRecords' must be 1 or more");
+        }
+
         var subscriptionName = this.createSubscription(
             runContext,
             runContext.render(subscription).as(String.class).orElseThrow(),
@@ -218,7 +223,6 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             AtomicReference<Exception> threadException = new AtomicReference<>();
             var latch = new CountDownLatch(1);
             var rMaxDuration = runContext.render(this.maxDuration).as(Duration.class);
-            var rMaxRecords = runContext.render(this.maxRecords).as(Integer.class).orElse(null);
             var receiver = this.receiver(
                 outputFile,
                 runContext.render(serdeType).as(SerdeType.class).orElse(SerdeType.STRING),
@@ -231,7 +235,7 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             );
             var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
                 .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)));
-            if (rMaxRecords != null && rMaxRecords > 0) {
+            if (rMaxRecords != null) {
                 // don't prefetch more than maxRecords: every extra message would only be nacked
                 var defaultFlowControl = Subscriber.Builder.getDefaultFlowControlSettings();
                 subscriberBuilder.setFlowControlSettings(
@@ -302,8 +306,6 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             if (rMaxRecords != null && count > rMaxRecords) {
                 total.decrementAndGet();
                 consumer.nack();
-                // also covers a maxRecords of 0 or less, where no message is ever handled
-                latch.countDown();
                 return;
             }
 
