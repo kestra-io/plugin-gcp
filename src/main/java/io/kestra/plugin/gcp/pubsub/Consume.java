@@ -2,6 +2,7 @@ package io.kestra.plugin.gcp.pubsub;
 
 import java.io.BufferedOutputStream;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.time.Duration;
 import java.time.ZonedDateTime;
@@ -18,7 +19,6 @@ import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Subscriber;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -92,7 +92,10 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
     @Schema(
         title = "Max records",
-        description = "Stop after this many messages"
+        description = """
+            Stop after this many messages.
+            Messages already pulled past the limit are nacked so Pub/Sub redelivers them.
+            Must be 1 or more."""
     )
     @PluginProperty(group = "advanced")
     private Property<Integer> maxRecords;
@@ -202,6 +205,11 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             throw new IllegalArgumentException("'maxDuration' or 'maxRecords' must be set to avoid an infinite loop");
         }
 
+        var rMaxRecords = runContext.render(this.maxRecords).as(Integer.class).orElse(null);
+        if (rMaxRecords != null && rMaxRecords < 1) {
+            throw new IllegalArgumentException("'maxRecords' must be 1 or more");
+        }
+
         var subscriptionName = this.createSubscription(
             runContext,
             runContext.render(subscription).as(String.class).orElseThrow(),
@@ -214,24 +222,29 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
         try (var outputFile = new BufferedOutputStream(new FileOutputStream(tempFile))) {
             AtomicReference<Exception> threadException = new AtomicReference<>();
             var latch = new CountDownLatch(1);
-            MessageReceiver receiver = (message, consumer) ->
-            {
-                try {
-                    FileSerde.write(outputFile, Message.of(message, runContext.render(serdeType).as(SerdeType.class).orElseThrow()));
-                    total.getAndIncrement();
-                    consumer.ack();
-                    if (this.ended(total, started, runContext)) {
-                        latch.countDown();
-                    }
-                } catch (Exception e) {
-                    threadException.set(e);
-                    consumer.nack();
-                    latch.countDown();
-                }
-            };
-            var subscriber = Subscriber.newBuilder(subscriptionName, receiver)
-                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
-                .build();
+            var rMaxDuration = runContext.render(this.maxDuration).as(Duration.class);
+            var receiver = this.receiver(
+                outputFile,
+                runContext.render(serdeType).as(SerdeType.class).orElse(SerdeType.STRING),
+                rMaxRecords,
+                rMaxDuration.orElse(null),
+                started,
+                total,
+                latch,
+                threadException
+            );
+            var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
+                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)));
+            if (rMaxRecords != null) {
+                // don't prefetch more than maxRecords: every extra message would only be nacked
+                var defaultFlowControl = Subscriber.Builder.getDefaultFlowControlSettings();
+                subscriberBuilder.setFlowControlSettings(
+                    defaultFlowControl.toBuilder()
+                        .setMaxOutstandingElementCount(Math.min((long) rMaxRecords, defaultFlowControl.getMaxOutstandingElementCount()))
+                        .build()
+                );
+            }
+            var subscriber = subscriberBuilder.build();
 
             this.trackConsumer(subscriber, latch, runContext.logger());
 
@@ -242,10 +255,9 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
             subscriber.startAsync().awaitRunning();
 
-            var maxDuration = runContext.render(this.maxDuration).as(Duration.class);
             try {
-                if (maxDuration.isPresent()) {
-                    latch.await(maxDuration.get().toMillis(), TimeUnit.MILLISECONDS);
+                if (rMaxDuration.isPresent()) {
+                    latch.await(rMaxDuration.get().toMillis(), TimeUnit.MILLISECONDS);
                 } else {
                     latch.await();
                 }
@@ -277,14 +289,44 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             .build();
     }
 
-    private boolean ended(AtomicInteger count, ZonedDateTime start, RunContext runContext) throws IllegalVariableEvaluationException {
-        var max = runContext.render(this.maxRecords).as(Integer.class);
-        if (max.isPresent() && count.get() >= max.get()) {
-            return true;
-        }
+    MessageReceiver receiver(
+        OutputStream output,
+        SerdeType rSerdeType,
+        Integer rMaxRecords,
+        Duration rMaxDuration,
+        ZonedDateTime started,
+        AtomicInteger total,
+        CountDownLatch latch,
+        AtomicReference<Exception> threadException
+    ) {
+        return (message, consumer) ->
+        {
+            // receiver runs concurrently on prefetched messages: reserve a slot, nack past maxRecords
+            var count = total.incrementAndGet();
+            if (rMaxRecords != null && count > rMaxRecords) {
+                total.decrementAndGet();
+                consumer.nack();
+                return;
+            }
 
-        var duration = runContext.render(this.maxDuration).as(Duration.class);
-        return duration.isPresent() && ZonedDateTime.now().toEpochSecond() > start.plus(duration.get()).toEpochSecond();
+            try {
+                synchronized (output) {
+                    FileSerde.write(output, Message.of(message, rSerdeType));
+                }
+                consumer.ack();
+
+                var maxRecordsReached = rMaxRecords != null && count >= rMaxRecords;
+                var maxDurationReached = rMaxDuration != null && ZonedDateTime.now().toEpochSecond() > started.plus(rMaxDuration).toEpochSecond();
+                if (maxRecordsReached || maxDurationReached) {
+                    latch.countDown();
+                }
+            } catch (Exception e) {
+                total.decrementAndGet();
+                threadException.set(e);
+                consumer.nack();
+                latch.countDown();
+            }
+        };
     }
 
     @Builder
