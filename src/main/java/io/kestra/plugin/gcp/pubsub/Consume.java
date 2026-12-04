@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.google.api.gax.batching.FlowControlSettings;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Subscriber;
@@ -93,7 +92,10 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
 
     @Schema(
         title = "Max records",
-        description = "Stop after this many messages; messages already pulled past the limit are nacked so Pub/Sub redelivers them. Must be 1 or more."
+        description = """
+            Stop after this many messages.
+            Messages already pulled past the limit are nacked so Pub/Sub redelivers them.
+            Must be 1 or more."""
     )
     @PluginProperty(group = "advanced")
     private Property<Integer> maxRecords;
@@ -231,8 +233,11 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                 .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)));
             if (rMaxRecords != null && rMaxRecords > 0) {
                 // don't prefetch more than maxRecords: every extra message would only be nacked
+                var defaultFlowControl = Subscriber.Builder.getDefaultFlowControlSettings();
                 subscriberBuilder.setFlowControlSettings(
-                    FlowControlSettings.newBuilder().setMaxOutstandingElementCount((long) rMaxRecords).build()
+                    defaultFlowControl.toBuilder()
+                        .setMaxOutstandingElementCount(Math.min((long) rMaxRecords, defaultFlowControl.getMaxOutstandingElementCount()))
+                        .build()
                 );
             }
             var subscriber = subscriberBuilder.build();
