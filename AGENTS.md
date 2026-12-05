@@ -73,6 +73,8 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `io.kestra.plugin.gcp.dataproc.batches.SparkSubmit`
 - `io.kestra.plugin.gcp.dataproc.clusters.Create`
 - `io.kestra.plugin.gcp.dataproc.clusters.Delete`
+- `io.kestra.plugin.gcp.dataproc.jobs.PySparkSubmit`
+- `io.kestra.plugin.gcp.dataproc.jobs.SparkSubmit`
 - `io.kestra.plugin.gcp.firestore.Delete`
 - `io.kestra.plugin.gcp.firestore.Get`
 - `io.kestra.plugin.gcp.firestore.Query`
