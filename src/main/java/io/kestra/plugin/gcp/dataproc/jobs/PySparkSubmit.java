@@ -29,7 +29,7 @@ import lombok.experimental.SuperBuilder;
     title = "Submit a PySpark job to an existing Dataproc cluster",
     description = """
         Submits a PySpark job to an existing Google Cloud Dataproc cluster via `JobControllerClient` and polls until completion.
-        Use `io.kestra.plugin.gcp.dataproc.jobs.PySparkSubmit` for existing or ephemeral clusters; use `io.kestra.plugin.gcp.dataproc.batches.PySparkSubmit` for Dataproc Serverless."""
+        Use `dataproc.jobs.PySparkSubmit` for existing or ephemeral clusters; use `dataproc.batches.PySparkSubmit` for Dataproc Serverless."""
 )
 @Plugin(
     examples = {
