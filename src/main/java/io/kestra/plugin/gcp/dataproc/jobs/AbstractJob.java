@@ -122,7 +122,8 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
     @Schema(
         title = "Poll interval",
         description = """
-            Interval between status polls while waiting for the Dataproc job to reach a terminal state."""
+            Interval between status polls while waiting for the Dataproc job to reach a terminal state.
+            Defaults to 5 seconds."""
     )
     @PluginProperty(group = "advanced")
     protected Property<Duration> pollInterval = Property.ofValue(DEFAULT_POLL_INTERVAL);
@@ -131,18 +132,21 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
     @Schema(
         title = "Maximum duration",
         description = """
-            Maximum duration to wait for the Dataproc job to complete before timing out."""
+            Maximum duration to wait for the Dataproc job to complete before timing out.
+            Defaults to 1 hour."""
     )
     @PluginProperty(group = "advanced")
     protected Property<Duration> maxDuration = Property.ofValue(DEFAULT_MAX_DURATION);
 
     @ToString.Exclude
+    @EqualsAndHashCode.Exclude
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @Builder.Default
     private final AtomicReference<Runnable> killable = new AtomicReference<>();
 
     @ToString.Exclude
+    @EqualsAndHashCode.Exclude
     @JsonIgnore
     @Getter(AccessLevel.NONE)
     @Builder.Default
@@ -161,18 +165,20 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
             .orElseThrow(() -> new IllegalArgumentException("Property 'clusterName' is required to target an existing Dataproc cluster."));
         var rJobId = runContext.render(this.jobId).as(String.class).orElse(null);
         var rPollInterval = runContext.render(this.pollInterval).as(Duration.class).orElse(DEFAULT_POLL_INTERVAL);
+        if (rPollInterval.isZero() || rPollInterval.isNegative()) {
+            throw new IllegalArgumentException("Property 'pollInterval' must be positive, got: " + rPollInterval);
+        }
         var rMaxDuration = runContext.render(this.maxDuration).as(Duration.class).orElse(DEFAULT_MAX_DURATION);
-        var rLabels = runContext.render(this.labels).asMap(String.class, String.class);
+        if (rMaxDuration.isZero() || rMaxDuration.isNegative()) {
+            throw new IllegalArgumentException("Property 'maxDuration' must be positive, got: " + rMaxDuration);
+        }
 
         var jobBuilder = Job.newBuilder()
-            .setPlacement(JobPlacement.newBuilder().setClusterName(rClusterName).build());
+            .setPlacement(JobPlacement.newBuilder().setClusterName(rClusterName).build())
+            .putAllLabels(runContext.render(this.labels).asMap(String.class, String.class));
 
         if (rJobId != null && !rJobId.isBlank()) {
             jobBuilder.setReference(JobReference.newBuilder().setProjectId(rProjectId).setJobId(rJobId).build());
-        }
-
-        if (!rLabels.isEmpty()) {
-            jobBuilder.putAllLabels(rLabels);
         }
 
         this.buildJob(jobBuilder, runContext);
@@ -212,10 +218,11 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
                     rMaxDuration
                 );
             } catch (TimeoutException e) {
+                safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId);
                 throw new TimeoutException(
                     "Dataproc job '" + submittedJobId + "' on cluster '" + rClusterName
                         + "' did not complete within " + rMaxDuration
-                        + ". Check the Google Cloud Dataproc console or increase 'maxDuration'."
+                        + ". The job was cancelled; check the Google Cloud Dataproc console or increase 'maxDuration'."
                 );
             }
 
@@ -239,7 +246,6 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
             var driverOutputUri = finalJob.getDriverOutputResourceUri();
             return Output.builder()
                 .jobId(submittedJobId)
-                .state(finalState)
                 .driverOutputResourceUri(driverOutputUri == null || driverOutputUri.isBlank() ? null : driverOutputUri)
                 .build();
         }
@@ -301,13 +307,6 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
                 The Dataproc job ID assigned to the submitted job."""
         )
         private final String jobId;
-
-        @Schema(
-            title = "Job state",
-            description = """
-                The final terminal state of the Dataproc job."""
-        )
-        private final JobStatus.State state;
 
         @Schema(
             title = "Driver output resource URI",

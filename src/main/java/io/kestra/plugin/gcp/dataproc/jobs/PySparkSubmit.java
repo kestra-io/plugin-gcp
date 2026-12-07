@@ -77,6 +77,7 @@ import lombok.experimental.SuperBuilder;
                       - "--date"
                       - "{{ execution.startDate }}"
 
+                finally:
                   - id: delete_cluster
                     type: io.kestra.plugin.gcp.dataproc.clusters.Delete
                     projectId: "{{ secret('GCP_PROJECT_ID') }}"
@@ -112,35 +113,13 @@ public class PySparkSubmit extends AbstractJob {
                     .orElseThrow(() -> new IllegalArgumentException("Property 'mainPythonFileUri' is required to submit a PySpark job."))
             );
 
-        var rPythonFileUris = runContext.render(this.pythonFileUris).asList(String.class);
-        if (!rPythonFileUris.isEmpty()) {
-            pySparkBuilder.addAllPythonFileUris(rPythonFileUris);
-        }
-
-        var rJarFileUris = runContext.render(this.jarFileUris).asList(String.class);
-        if (!rJarFileUris.isEmpty()) {
-            pySparkBuilder.addAllJarFileUris(rJarFileUris);
-        }
-
-        var rFileUris = runContext.render(this.fileUris).asList(String.class);
-        if (!rFileUris.isEmpty()) {
-            pySparkBuilder.addAllFileUris(rFileUris);
-        }
-
-        var rArchiveUris = runContext.render(this.archiveUris).asList(String.class);
-        if (!rArchiveUris.isEmpty()) {
-            pySparkBuilder.addAllArchiveUris(rArchiveUris);
-        }
-
-        var rArgs = runContext.render(this.args).asList(String.class);
-        if (!rArgs.isEmpty()) {
-            pySparkBuilder.addAllArgs(rArgs);
-        }
-
-        var rProperties = runContext.render(this.properties).asMap(String.class, String.class);
-        if (!rProperties.isEmpty()) {
-            pySparkBuilder.putAllProperties(rProperties);
-        }
+        pySparkBuilder
+            .addAllPythonFileUris(runContext.render(this.pythonFileUris).asList(String.class))
+            .addAllJarFileUris(runContext.render(this.jarFileUris).asList(String.class))
+            .addAllFileUris(runContext.render(this.fileUris).asList(String.class))
+            .addAllArchiveUris(runContext.render(this.archiveUris).asList(String.class))
+            .addAllArgs(runContext.render(this.args).asList(String.class))
+            .putAllProperties(runContext.render(this.properties).asMap(String.class, String.class));
 
         builder.setPysparkJob(pySparkBuilder.build());
     }

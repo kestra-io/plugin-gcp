@@ -91,7 +91,6 @@ class SparkSubmitTest {
         var output = task.run(runContext);
 
         assertThat(output.getJobId(), is("custom-job-1"));
-        assertThat(output.getState(), is(JobStatus.State.DONE));
         assertThat(output.getDriverOutputResourceUri(), is("gs://dataproc-bucket/driveroutput.000000000"));
 
         var sentJob = submittedJobCapture.get();
@@ -142,7 +141,6 @@ class SparkSubmitTest {
         var output = task.run(runContext);
 
         assertThat(output.getJobId(), is("generated-id-123"));
-        assertThat(output.getState(), is(JobStatus.State.DONE));
         assertThat(output.getDriverOutputResourceUri(), nullValue());
         assertThat(submittedJobCapture.get().getSparkJob().getMainJarFileUri(), is("gs://bucket/app.jar"));
     }
@@ -242,8 +240,9 @@ class SparkSubmitTest {
     }
 
     @Test
-    void shouldThrowTimeoutExceptionWhenMaxDurationExceeded() throws Exception {
+    void shouldCancelJobAndThrowTimeoutExceptionWhenMaxDurationExceeded() throws Exception {
         var client = mock(JobControllerClient.class);
+        var cancelClient = mock(JobControllerClient.class);
 
         when(client.submitJob(eq("my-project"), eq("us-central1"), any(Job.class)))
             .thenReturn(jobWithState("slow-job-1", JobStatus.State.PENDING, null, null));
@@ -265,12 +264,65 @@ class SparkSubmitTest {
 
         var settings = mock(JobControllerSettings.class);
         doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
-        doReturn(client).when(task).jobControllerClient(settings);
+        Mockito.doReturn(client).doReturn(cancelClient).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var exception = assertThrows(TimeoutException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("slow-job-1"));
         assertThat(exception.getMessage(), containsString("maxDuration"));
+        verify(cancelClient).cancelJob("my-project", "us-central1", "slow-job-1");
+        verify(cancelClient).close();
+    }
+
+    @Test
+    void shouldRejectNonPositivePollInterval() {
+        var task = SparkSubmit.builder()
+            .id(IdUtils.create())
+            .type(SparkSubmit.class.getName())
+            .projectId(Property.ofValue("my-project"))
+            .region(Property.ofValue("us-central1"))
+            .clusterName(Property.ofValue("etl-cluster"))
+            .mainJarFileUri(Property.ofValue("gs://bucket/app.jar"))
+            .pollInterval(Property.ofValue(Duration.ZERO))
+            .build();
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("pollInterval"));
+    }
+
+    @Test
+    void shouldRejectNonPositiveMaxDuration() {
+        var task = SparkSubmit.builder()
+            .id(IdUtils.create())
+            .type(SparkSubmit.class.getName())
+            .projectId(Property.ofValue("my-project"))
+            .region(Property.ofValue("us-central1"))
+            .clusterName(Property.ofValue("etl-cluster"))
+            .mainJarFileUri(Property.ofValue("gs://bucket/app.jar"))
+            .maxDuration(Property.ofValue(Duration.ofSeconds(-1)))
+            .build();
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("maxDuration"));
+    }
+
+    @Test
+    void shouldExcludeLifecycleFieldsFromEqualsAndHashCode() {
+        var id = IdUtils.create();
+        var task = SparkSubmit.builder()
+            .id(id)
+            .type(SparkSubmit.class.getName())
+            .projectId(Property.ofValue("my-project"))
+            .region(Property.ofValue("us-central1"))
+            .clusterName(Property.ofValue("etl-cluster"))
+            .mainJarFileUri(Property.ofValue("gs://bucket/app.jar"))
+            .build();
+
+        var hashBefore = task.hashCode();
+        task.kill();
+        assertThat(task.hashCode(), is(hashBefore));
     }
 
     @Test

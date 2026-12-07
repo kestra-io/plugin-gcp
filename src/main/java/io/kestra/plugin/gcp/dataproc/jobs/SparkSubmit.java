@@ -76,8 +76,8 @@ public class SparkSubmit extends AbstractJob {
         var rMainClass = runContext.render(this.mainClass).as(String.class).orElse(null);
         var rMainJarFileUri = runContext.render(this.mainJarFileUri).as(String.class).orElse(null);
 
-        boolean hasMainClass = rMainClass != null && !rMainClass.isBlank();
-        boolean hasMainJar = rMainJarFileUri != null && !rMainJarFileUri.isBlank();
+        var hasMainClass = rMainClass != null && !rMainClass.isBlank();
+        var hasMainJar = rMainJarFileUri != null && !rMainJarFileUri.isBlank();
 
         if (hasMainClass && hasMainJar) {
             throw new IllegalArgumentException(
@@ -97,30 +97,12 @@ public class SparkSubmit extends AbstractJob {
             sparkBuilder.setMainJarFileUri(rMainJarFileUri);
         }
 
-        var rJarFileUris = runContext.render(this.jarFileUris).asList(String.class);
-        if (!rJarFileUris.isEmpty()) {
-            sparkBuilder.addAllJarFileUris(rJarFileUris);
-        }
-
-        var rFileUris = runContext.render(this.fileUris).asList(String.class);
-        if (!rFileUris.isEmpty()) {
-            sparkBuilder.addAllFileUris(rFileUris);
-        }
-
-        var rArchiveUris = runContext.render(this.archiveUris).asList(String.class);
-        if (!rArchiveUris.isEmpty()) {
-            sparkBuilder.addAllArchiveUris(rArchiveUris);
-        }
-
-        var rArgs = runContext.render(this.args).asList(String.class);
-        if (!rArgs.isEmpty()) {
-            sparkBuilder.addAllArgs(rArgs);
-        }
-
-        var rProperties = runContext.render(this.properties).asMap(String.class, String.class);
-        if (!rProperties.isEmpty()) {
-            sparkBuilder.putAllProperties(rProperties);
-        }
+        sparkBuilder
+            .addAllJarFileUris(runContext.render(this.jarFileUris).asList(String.class))
+            .addAllFileUris(runContext.render(this.fileUris).asList(String.class))
+            .addAllArchiveUris(runContext.render(this.archiveUris).asList(String.class))
+            .addAllArgs(runContext.render(this.args).asList(String.class))
+            .putAllProperties(runContext.render(this.properties).asMap(String.class, String.class));
 
         builder.setSparkJob(sparkBuilder.build());
     }

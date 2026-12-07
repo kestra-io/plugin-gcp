@@ -90,7 +90,6 @@ class PySparkSubmitTest {
         var output = task.run(runContext);
 
         assertThat(output.getJobId(), is("pyspark-job-1"));
-        assertThat(output.getState(), is(JobStatus.State.DONE));
         assertThat(output.getDriverOutputResourceUri(), is("gs://dataproc-bucket/pyspark.000000000"));
 
         var sentJob = submittedJobCapture.get();
