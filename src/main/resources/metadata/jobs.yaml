@@ -1,0 +1,8 @@
+group: io.kestra.plugin.gcp.dataproc.jobs
+name: "jobs"
+title: "Google Cloud Dataproc Jobs"
+description: "Submit Spark and PySpark jobs to existing Google Cloud Dataproc clusters. Orchestrate long-running or ephemeral cluster workloads."
+body: ""
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
