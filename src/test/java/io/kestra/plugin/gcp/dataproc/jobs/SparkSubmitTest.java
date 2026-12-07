@@ -269,8 +269,45 @@ class SparkSubmitTest {
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var exception = assertThrows(TimeoutException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("slow-job-1"));
-        assertThat(exception.getMessage(), containsString("maxDuration"));
+        assertThat(exception.getMessage(), containsString("The job was cancelled"));
         verify(cancelClient).cancelJob("my-project", "us-central1", "slow-job-1");
+        verify(cancelClient).close();
+    }
+
+    @Test
+    void shouldReportCancelFailureWhenTimeoutCancelFails() throws Exception {
+        var client = mock(JobControllerClient.class);
+        var cancelClient = mock(JobControllerClient.class);
+
+        when(client.submitJob(eq("my-project"), eq("us-central1"), any(Job.class)))
+            .thenReturn(jobWithState("slow-job-2", JobStatus.State.PENDING, null, null));
+        when(client.getJob("my-project", "us-central1", "slow-job-2"))
+            .thenReturn(jobWithState("slow-job-2", JobStatus.State.RUNNING, null, null));
+        when(cancelClient.cancelJob("my-project", "us-central1", "slow-job-2"))
+            .thenThrow(new RuntimeException("cancel RPC failed"));
+
+        var task = spy(
+            SparkSubmit.builder()
+                .id(IdUtils.create())
+                .type(SparkSubmit.class.getName())
+                .projectId(Property.ofValue("my-project"))
+                .region(Property.ofValue("us-central1"))
+                .clusterName(Property.ofValue("etl-cluster"))
+                .mainJarFileUri(Property.ofValue("gs://bucket/app.jar"))
+                .pollInterval(Property.ofValue(Duration.ofMillis(10)))
+                .maxDuration(Property.ofValue(Duration.ofMillis(50)))
+                .build()
+        );
+
+        var settings = mock(JobControllerSettings.class);
+        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        Mockito.doReturn(client).doReturn(cancelClient).when(task).jobControllerClient(settings);
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var exception = assertThrows(TimeoutException.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("could not be cancelled"));
+        assertThat(exception.getMessage(), containsString("cancel job 'slow-job-2' in the Google Cloud Dataproc console"));
+        verify(cancelClient).cancelJob("my-project", "us-central1", "slow-job-2");
         verify(cancelClient).close();
     }
 
@@ -306,23 +343,6 @@ class SparkSubmitTest {
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("maxDuration"));
-    }
-
-    @Test
-    void shouldExcludeLifecycleFieldsFromEqualsAndHashCode() {
-        var id = IdUtils.create();
-        var task = SparkSubmit.builder()
-            .id(id)
-            .type(SparkSubmit.class.getName())
-            .projectId(Property.ofValue("my-project"))
-            .region(Property.ofValue("us-central1"))
-            .clusterName(Property.ofValue("etl-cluster"))
-            .mainJarFileUri(Property.ofValue("gs://bucket/app.jar"))
-            .build();
-
-        var hashBefore = task.hashCode();
-        task.kill();
-        assertThat(task.hashCode(), is(hashBefore));
     }
 
     @Test

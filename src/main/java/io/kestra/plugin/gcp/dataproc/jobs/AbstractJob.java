@@ -193,7 +193,7 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
             var submittedJobId = submittedJob.getReference().getJobId();
             logger.info("Submitted Dataproc job '{}' to cluster '{}' in region '{}'", submittedJobId, rClusterName, rRegion);
 
-            killable.set(() -> safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId));
+            killable.set(() -> safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId, "on task kill"));
 
             if (isKilled.get()) {
                 killable.get().run();
@@ -218,11 +218,14 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
                     rMaxDuration
                 );
             } catch (TimeoutException e) {
-                safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId);
+                var cancelled = safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId, "after maxDuration timeout");
+                var cancelNote = cancelled
+                    ? ". The job was cancelled; check the Google Cloud Dataproc console or increase 'maxDuration'."
+                    : " and could not be cancelled; cancel job '" + submittedJobId + "' in the Google Cloud Dataproc console.";
                 throw new TimeoutException(
                     "Dataproc job '" + submittedJobId + "' on cluster '" + rClusterName
                         + "' did not complete within " + rMaxDuration
-                        + ". The job was cancelled; check the Google Cloud Dataproc console or increase 'maxDuration'."
+                        + cancelNote
                 );
             }
 
@@ -268,12 +271,14 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
         }
     }
 
-    private void safelyCancelJob(RunContext runContext, JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId) {
+    private boolean safelyCancelJob(RunContext runContext, JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId, String reason) {
         try {
             cancelJobOnKill(settings, rProjectId, rRegion, submittedJobId);
-            runContext.logger().info("Dataproc job '{}' cancelled on task kill.", submittedJobId);
+            runContext.logger().info("Dataproc job '{}' cancelled {}.", submittedJobId, reason);
+            return true;
         } catch (Exception e) {
-            runContext.logger().warn("Failed to cancel Dataproc job '{}' on task kill: {}", submittedJobId, e.getMessage());
+            runContext.logger().warn("Failed to cancel Dataproc job '{}' {}: {}", submittedJobId, reason, e.getMessage());
+            return false;
         }
     }
 
