@@ -220,7 +220,8 @@ public class GCloudCLI extends AbstractExecScript implements RunnableTask<Script
             // Remap the worker-absolute temp path to the runner working dir (e.g. /kestra/working-dir on
             // Kubernetes) so gcloud finds the key inside the container; on Docker it resolves unchanged.
             String relativePath = runContext.workingDir().path().relativize(serviceAccountPath).toString();
-            String credentialPath = commands.getTaskRunner().toAbsolutePath(runContext, commands, relativePath, TargetOS.LINUX);
+            var rTargetOS = runContext.render(this.getTargetOS()).as(TargetOS.class).orElse(TargetOS.AUTO);
+            var credentialPath = commands.getTaskRunner().toAbsolutePath(runContext, commands, relativePath, rTargetOS);
 
             envs.putAll(
                 Map.of(
