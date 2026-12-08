@@ -1,0 +1,192 @@
+package io.kestra.plugin.gcp.gcs;
+
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+
+import com.google.auth.ServiceAccountSigner;
+import com.google.auth.oauth2.ServiceAccountCredentials;
+import com.google.cloud.storage.BlobInfo;
+import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.StorageOptions;
+
+import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
+import io.kestra.core.runners.RunContext;
+import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.utils.IdUtils;
+import io.kestra.core.utils.TestsUtils;
+
+import jakarta.inject.Inject;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
+
+@KestraTest
+class GenerateSignedUrlTest {
+    @Inject
+    private RunContextFactory runContextFactory;
+
+    @Test
+    void shouldGenerateV4SignedGetUrlFromGsUri() throws Exception {
+        var storage = storageWithInMemoryRsaKey();
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofValue("gs://my-bucket/reports/monthly summary.pdf"))
+                .duration(Property.ofValue(Duration.ofHours(1)))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var before = Instant.now();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var output = task.run(runContext);
+
+        assertThat(output.getBucket(), is("my-bucket"));
+        assertThat(output.getBlob(), is("reports/monthly summary.pdf"));
+        assertThat(output.getHttpMethod(), is("GET"));
+        assertThat(output.getHeaders(), is(Map.of()));
+        assertThat(output.getExpiration(), greaterThan(before.plusSeconds(3590)));
+
+        var url = output.getUri().toString();
+        assertThat(url, containsString("https://storage.googleapis.com/my-bucket/reports/monthly%20summary.pdf"));
+        assertThat(url, containsString("X-Goog-Algorithm=GOOG4-RSA-SHA256"));
+        assertThat(url, containsString("X-Goog-Expires=3600"));
+    }
+
+    @Test
+    void shouldGenerateV4SignedPutUrlWithContentTypeAndHeaders() throws Exception {
+        var storage = storageWithInMemoryRsaKey();
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .bucket(Property.ofExpression("{{ inputs.bucket }}"))
+                .blob(Property.ofValue("inbound/batch.csv"))
+                .httpMethod(Property.ofValue(GenerateSignedUrl.HttpMethod.PUT))
+                .contentType(Property.ofValue("text/csv"))
+                .duration(Property.ofValue(Duration.ofHours(4)))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of("bucket", "partner-bucket"));
+        var output = task.run(runContext);
+
+        assertThat(output.getBucket(), is("partner-bucket"));
+        assertThat(output.getBlob(), is("inbound/batch.csv"));
+        assertThat(output.getHttpMethod(), is("PUT"));
+        assertThat(output.getHeaders(), is(Map.of("Content-Type", "text/csv")));
+
+        var url = output.getUri().toString();
+        assertThat(url, containsString("X-Goog-Expires=14400"));
+        assertThat(url, containsString("content-type"));
+    }
+
+    @Test
+    void shouldCapDurationToSevenDays() throws Exception {
+        var storage = storageWithInMemoryRsaKey();
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .bucket(Property.ofValue("my-bucket"))
+                .blob(Property.ofValue("archive/dump.tar.gz"))
+                .duration(Property.ofValue(Duration.ofDays(30)))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var output = task.run(runContext);
+
+        assertThat(output.getUri().toString(), containsString("X-Goog-Expires=604800"));
+    }
+
+    @Test
+    void shouldExplainWhenCredentialsCannotSignUrls() throws Exception {
+        var storage = mock(Storage.class);
+        when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
+            .thenThrow(new ServiceAccountSigner.SigningException("Cannot sign", new RuntimeException("missing permission")));
+
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofValue("gs://my-bucket/file.csv"))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("cannot sign URLs"));
+        assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
+    }
+
+    @Test
+    void shouldRejectInvalidTargetAndDurationInputs() {
+        var bothTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .from(Property.ofValue("gs://my-bucket/file.csv"))
+            .bucket(Property.ofValue("my-bucket"))
+            .build();
+        assertThrows(IllegalArgumentException.class, () -> bothTask.run(TestsUtils.mockRunContext(runContextFactory, bothTask, Map.of())));
+
+        var missingTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .build();
+        assertThrows(IllegalArgumentException.class, () -> missingTask.run(TestsUtils.mockRunContext(runContextFactory, missingTask, Map.of())));
+
+        var badSchemeTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .from(Property.ofValue("https://my-bucket/file.csv"))
+            .build();
+        assertThrows(IllegalArgumentException.class, () -> badSchemeTask.run(TestsUtils.mockRunContext(runContextFactory, badSchemeTask, Map.of())));
+
+        var zeroDurationTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .from(Property.ofValue("gs://my-bucket/file.csv"))
+            .duration(Property.ofValue(Duration.ZERO))
+            .build();
+        assertThrows(IllegalArgumentException.class, () -> zeroDurationTask.run(TestsUtils.mockRunContext(runContextFactory, zeroDurationTask, Map.of())));
+    }
+
+    private static Storage storageWithInMemoryRsaKey() throws Exception {
+        var keyGen = KeyPairGenerator.getInstance("RSA");
+        keyGen.initialize(2048);
+        var privateKey = (RSAPrivateKey) keyGen.generateKeyPair().getPrivate();
+
+        var credentials = ServiceAccountCredentials.newBuilder()
+            .setClientEmail("kestra-test@example-project.iam.gserviceaccount.com")
+            .setPrivateKey(privateKey)
+            .setPrivateKeyId("test-key-id")
+            .build();
+
+        return StorageOptions.newBuilder()
+            .setCredentials(credentials)
+            .setProjectId("example-project")
+            .build()
+            .getService();
+    }
+}
