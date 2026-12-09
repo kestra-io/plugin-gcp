@@ -2,7 +2,6 @@ package io.kestra.plugin.gcp.vertexai;
 
 import java.util.List;
 
-import com.google.cloud.vertexai.VertexAI;
 import com.google.cloud.vertexai.generativeai.ContentMaker;
 
 import io.kestra.core.models.annotations.Example;

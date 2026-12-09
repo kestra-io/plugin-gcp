@@ -8,6 +8,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.billing.models.Budget;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -62,7 +63,8 @@ public class GetBudget extends AbstractBilling implements RunnableTask<GetBudget
         logger.debug("Fetching budget: {}", rBudgetName);
 
         Budget budget;
-        try (var client = this.budgetServiceClient(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.budgetServiceClient(runContext, conn)) {
             var response = client.getBudget(rBudgetName);
             budget = Budget.of(response);
         } catch (ApiException e) {

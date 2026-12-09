@@ -70,6 +70,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private ProxyConfiguration proxy;
+
     @Schema(
         title = "Polling interval",
         description = "Duration between query runs; defaults to 60 seconds"

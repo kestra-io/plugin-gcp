@@ -5,10 +5,9 @@ import java.io.IOException;
 import com.google.cloud.monitoring.v3.MetricServiceClient;
 import com.google.cloud.monitoring.v3.MetricServiceSettings;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -19,9 +18,7 @@ import lombok.experimental.SuperBuilder;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractMonitoringTask extends AbstractTask {
-    protected MetricServiceClient connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var conn = this.gcpConnection(runContext);
-
+    protected MetricServiceClient connection(GcpConnection conn) throws IOException {
         var settings = GcpClientProxy.applyGrpc(MetricServiceSettings.newBuilder(), conn)
             .setCredentialsProvider(() -> conn.credentials())
             .build();

@@ -19,10 +19,16 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.CredentialService;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.plugin.gcp.shared.GcpGrpcProxy;
 
 public class SpannerService {
-    public static Spanner spannerClient(RunContext runContext, SpannerConnectionInterface connection) throws IllegalVariableEvaluationException, IOException {
+    // Null with the emulator, which needs no credentials. Close the proxy factory with GcpClientProxy.scope.
+    public static GcpConnection connection(RunContext runContext, SpannerConnectionInterface connection) throws IllegalVariableEvaluationException, IOException {
+        return runContext.render(connection.getEmulatorHost()).as(String.class).isPresent() ? null : CredentialService.connection(runContext, connection);
+    }
+
+    public static Spanner spannerClient(RunContext runContext, SpannerConnectionInterface connection, GcpConnection conn) throws IllegalVariableEvaluationException {
         String rProjectId = runContext.render(connection.getProjectId()).as(String.class)
             .orElseThrow(() -> new IllegalVariableEvaluationException("Missing required projectId"));
         Optional<String> rEmulatorHost = runContext.render(connection.getEmulatorHost()).as(String.class);
@@ -34,7 +40,6 @@ public class SpannerService {
             optionsBuilder.setEmulatorHost(rEmulatorHost.get());
             optionsBuilder.setCredentials(NoCredentials.getInstance());
         } else {
-            var conn = CredentialService.connection(runContext, connection);
             optionsBuilder.setCredentials(conn.credentials());
             if (GcpClientProxy.hasProxy(conn)) {
                 var detector = GcpGrpcProxy.detector(conn.proxy());

@@ -441,7 +441,6 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
     public static class Output implements io.kestra.core.models.tasks.Output {
         @Schema(
             title = "The primary or first matched budget alert",
-
             description = """
                 Convenience shortcut for `budgetAlerts.getFirst()`."""
         )
@@ -451,3 +450,4 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         private final List<BudgetAlert> budgetAlerts;
     }
 }
+

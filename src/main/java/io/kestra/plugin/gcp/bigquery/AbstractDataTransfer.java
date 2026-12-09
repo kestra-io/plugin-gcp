@@ -12,6 +12,7 @@ import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -26,8 +27,7 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 public abstract class AbstractDataTransfer extends AbstractTask {
 
-    protected DataTransferServiceClient connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var conn = this.gcpConnection(runContext);
+    protected DataTransferServiceClient connection(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
 
         var settings = GcpClientProxy.applyGrpc(DataTransferServiceSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))

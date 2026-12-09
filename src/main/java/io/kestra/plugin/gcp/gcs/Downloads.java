@@ -14,7 +14,6 @@ import org.apache.commons.lang3.StringUtils;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
 
-import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -218,38 +217,6 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
             targets.put(blob, targetUri);
         }
         return targets;
-    }
-
-    static void performAction(
-        java.util.List<Blob> blobList,
-        ActionInterface.Action action,
-        Property<String> moveDirectory,
-        Property<String> from,
-        RunContext runContext,
-        Property<String> projectId,
-        Property<String> serviceAccount,
-        Property<java.util.List<String>> scopes,
-        ProxyConfiguration proxy) throws Exception {
-        var hasWork = action == ActionInterface.Action.MOVE
-            ? !destinations(blobList, action, moveDirectory, from, runContext).isEmpty()
-            : action == ActionInterface.Action.DELETE && blobList.stream().anyMatch(blob -> !isDirectory(blob));
-        if (!hasWork) {
-            return;
-        }
-
-        // One connection and one Storage for the whole batch, not one per file.
-        var connector = Delete.builder()
-            .id("archive")
-            .type(Delete.class.getName())
-            .serviceAccount(serviceAccount)
-            .proxy(proxy)
-            .projectId(projectId)
-            .scopes(scopes)
-            .build();
-        var conn = connector.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var storage = AbstractGcs.storage(runContext, conn, connector.getProjectId())) {
-            performAction(blobList, action, moveDirectory, from, runContext, storage);
-        }
     }
 
     static void performAction(

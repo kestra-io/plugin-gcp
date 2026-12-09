@@ -13,6 +13,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -70,8 +71,12 @@ public abstract class AbstractSpanner extends Task implements GcpInterface, Span
     @PluginProperty(group = "advanced")
     protected Property<String> emulatorHost;
 
-    protected Spanner spannerClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        return SpannerService.spannerClient(runContext, this);
+    protected GcpConnection connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
+        return SpannerService.connection(runContext, this);
+    }
+
+    protected Spanner spannerClient(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException {
+        return SpannerService.spannerClient(runContext, this, conn);
     }
 
     protected DatabaseId databaseId(RunContext runContext) throws IllegalVariableEvaluationException {

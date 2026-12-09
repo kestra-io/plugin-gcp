@@ -200,9 +200,6 @@ class DownloadsUnitTest {
                 Property.ofValue("gs://my-bucket/archive/"),
                 null,
                 runContext,
-                null,
-                null,
-                null,
                 null
             );
         });
@@ -233,9 +230,6 @@ class DownloadsUnitTest {
                 null,
                 null,
                 runContext,
-                null,
-                null,
-                null,
                 null
             );
         });

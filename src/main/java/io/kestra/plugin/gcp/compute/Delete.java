@@ -5,13 +5,13 @@ import java.time.Duration;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.cloud.compute.v1.Instance;
 
-import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -76,40 +76,42 @@ public class Delete extends AbstractComputeTask implements RunnableTask<Delete.O
         var logger = runContext.logger();
 
         var conn = this.gcpConnection(runContext);
-        var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
-        var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
-        var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
-        var rWaitUntilDeleted = runContext.render(this.waitUntilDeleted).as(Boolean.class).orElse(true);
-        var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
+            var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
+            var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
+            var rWaitUntilDeleted = runContext.render(this.waitUntilDeleted).as(Boolean.class).orElse(true);
+            var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
 
-        try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
-            Instance existing;
-            try {
-                existing = client.get(rProjectId, rZone, rInstanceName);
-            } catch (NotFoundException e) {
-                // already gone, so call it done. keeps re-runs idempotent.
-                logger.info("Instance '{}' was not found; treating it as already deleted.", rInstanceName);
+            try (var client = this.instancesClient(conn)) {
+                Instance existing;
+                try {
+                    existing = client.get(rProjectId, rZone, rInstanceName);
+                } catch (NotFoundException e) {
+                    // already gone, so call it done. keeps re-runs idempotent.
+                    logger.info("Instance '{}' was not found; treating it as already deleted.", rInstanceName);
+                    return Output.builder()
+                        .instanceName(rInstanceName)
+                        .status("DELETED")
+                        .build();
+                }
+
+                logger.info("Deleting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
+                var operationFuture = client.deleteAsync(rProjectId, rZone, rInstanceName);
+
+                var status = "PENDING_DELETE";
+                if (rWaitUntilDeleted) {
+                    this.awaitOperation(operationFuture, rTimeout, rInstanceName, "delete");
+                    status = "DELETED";
+                    logger.info("Compute Engine instance '{}' deleted", rInstanceName);
+                }
+
                 return Output.builder()
                     .instanceName(rInstanceName)
-                    .status("DELETED")
+                    .instanceId(String.valueOf(existing.getId()))
+                    .status(status)
                     .build();
             }
-
-            logger.info("Deleting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
-            var operationFuture = client.deleteAsync(rProjectId, rZone, rInstanceName);
-
-            var status = "PENDING_DELETE";
-            if (rWaitUntilDeleted) {
-                this.awaitOperation(operationFuture, rTimeout, rInstanceName, "delete");
-                status = "DELETED";
-                logger.info("Compute Engine instance '{}' deleted", rInstanceName);
-            }
-
-            return Output.builder()
-                .instanceName(rInstanceName)
-                .instanceId(String.valueOf(existing.getId()))
-                .status(status)
-                .build();
         }
     }
 

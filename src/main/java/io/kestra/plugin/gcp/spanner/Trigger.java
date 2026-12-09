@@ -153,7 +153,8 @@ public class Trigger extends AbstractTrigger
         var changeCount = 0L;
 
         try (var outputStream = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
-            try (var spanner = SpannerService.spannerClient(runContext, this)) {
+            var conn = SpannerService.connection(runContext, this);
+            try (var scope = GcpClientProxy.scope(conn); var spanner = SpannerService.spannerClient(runContext, this, conn)) {
                 var dbClient = spanner.getDatabaseClient(SpannerService.databaseId(runContext, this));
 
                 List<String> partitionTokens = executeWithRetry(
