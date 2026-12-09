@@ -17,6 +17,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -141,7 +142,8 @@ public class ReadRows extends AbstractBigtable implements RunnableTask<ReadRows.
         FetchType rFetchType = runContext.render(this.fetchType).as(FetchType.class).orElse(FetchType.STORE);
         var rLimit = runContext.render(this.limit).as(Integer.class);
 
-        try (BigtableDataClient client = this.dataClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = this.dataClient(runContext, conn)) {
             Query query = Query.create(rTableId);
 
             var rPrefix = runContext.render(this.rowKeyPrefix).as(String.class);

@@ -125,17 +125,17 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
     public Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
         var conn = this.gcpConnection(runContext);
-        FixedCredentialsProvider fixedCredentialsProvider = FixedCredentialsProvider.create(conn.credentials());
+        var fixedCredentialsProvider = FixedCredentialsProvider.create(conn.credentials());
         AtomicBoolean stopLog = new AtomicBoolean(false);
 
-        JobServiceSettings pipelineServiceSettings = GcpClientProxy.applyGrpc(JobServiceSettings.newBuilder(), conn)
+        var pipelineServiceSettings = GcpClientProxy.applyGrpc(JobServiceSettings.newBuilder(), conn)
             .setEndpoint(runContext.render(this.region).as(String.class).orElseThrow() + "-aiplatform.googleapis.com:443")
             .setCredentialsProvider(fixedCredentialsProvider)
             .build();
 
         String jobName = runContext.render(this.displayName).as(String.class).orElseThrow();
 
-        try (JobServiceClient client = JobServiceClient.create(pipelineServiceSettings)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = JobServiceClient.create(pipelineServiceSettings)) {
             com.google.cloud.aiplatform.v1.CustomJob.Builder builder = com.google.cloud.aiplatform.v1.CustomJob.newBuilder()
                 .setJobSpec(this.getSpec().to(runContext))
                 .setDisplayName(jobName);

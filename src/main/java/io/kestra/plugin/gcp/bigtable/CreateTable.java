@@ -5,6 +5,7 @@ import java.util.List;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClient;
 import com.google.cloud.bigtable.admin.v2.models.CreateTableRequest;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -69,7 +70,8 @@ public class CreateTable extends AbstractBigtable implements RunnableTask<Create
         String rTableId = runContext.render(this.tableId).as(String.class).orElseThrow();
         List<String> rFamilies = runContext.render(this.columnFamilies).asList(String.class);
 
-        try (BigtableTableAdminClient client = this.adminClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); BigtableTableAdminClient client = this.adminClient(runContext, conn)) {
             CreateTableRequest request = CreateTableRequest.of(rTableId);
             for (String family : rFamilies) {
                 request = request.addFamily(family);

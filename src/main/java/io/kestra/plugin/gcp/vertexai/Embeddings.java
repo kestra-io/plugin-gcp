@@ -207,14 +207,12 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
         var inputTexts = hasSingleText ? List.of(rText) : rTexts;
 
         if (inputTexts.size() > MAX_BATCH_SIZE) {
-            throw new IllegalArgumentException(
-                String.format(
-                    "Batch size of %d exceeds the maximum allowed batch size of %d instances per request. Please split your texts into batches of up to %d.",
-                    inputTexts.size(),
-                    MAX_BATCH_SIZE,
-                    MAX_BATCH_SIZE
-                )
-            );
+            throw new IllegalArgumentException(String.format(
+                "Batch size of %d exceeds the maximum allowed batch size of %d instances per request. Please split your texts into batches of up to %d.",
+                inputTexts.size(),
+                MAX_BATCH_SIZE,
+                MAX_BATCH_SIZE
+            ));
         }
 
         var rTaskType = this.taskType != null
@@ -300,7 +298,10 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
 
         runContext.logger().debug("Sending embeddings request to Vertex AI for {} instances with model '{}'", instances.size(), rModelId);
 
-        var response = executePrediction(settings, predictRequest);
+        PredictResponse response;
+        try (var scope = GcpClientProxy.scope(conn)) {
+            response = executePrediction(settings, predictRequest);
+        }
 
         var allEmbeddings = new ArrayList<List<Double>>(response.getPredictionsCount());
         var totalTokens = 0L;
@@ -334,13 +335,11 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
         }
 
         if (allEmbeddings.size() != inputTexts.size()) {
-            throw new IllegalStateException(
-                String.format(
-                    "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
-                    allEmbeddings.size(),
-                    inputTexts.size()
-                )
-            );
+            throw new IllegalStateException(String.format(
+                "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
+                allEmbeddings.size(),
+                inputTexts.size()
+            ));
         }
 
         runContext.metric(Counter.of("embeddings.count", allEmbeddings.size()));

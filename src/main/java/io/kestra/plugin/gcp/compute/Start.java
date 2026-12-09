@@ -2,6 +2,7 @@ package io.kestra.plugin.gcp.compute;
 
 import java.time.Duration;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -65,7 +66,7 @@ public class Start extends AbstractComputeTask implements RunnableTask<AbstractC
     public Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
 
-        this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
         var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
         var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
         var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
@@ -74,7 +75,7 @@ public class Start extends AbstractComputeTask implements RunnableTask<AbstractC
 
         logger.info("Starting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-        try (var client = this.instancesClient(runContext)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
             var operationFuture = client.startAsync(rProjectId, rZone, rInstanceName);
 
             this.onKill(() -> this.safelyStop(runContext, rProjectId, rZone, rInstanceName));

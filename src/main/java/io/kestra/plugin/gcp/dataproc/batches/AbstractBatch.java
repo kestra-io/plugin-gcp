@@ -81,12 +81,12 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
         }
 
         var conn = this.gcpConnection(runContext);
-        BatchControllerSettings batchControllerSettings = GcpClientProxy.applyGrpc(BatchControllerSettings.newBuilder(), conn)
+        var batchControllerSettings = GcpClientProxy.applyGrpc(BatchControllerSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(region + "-dataproc.googleapis.com:443")
             .build();
 
-        try (BatchControllerClient batchControllerClient = BatchControllerClient.create(batchControllerSettings)) {
+        try (var scope = GcpClientProxy.scope(conn); var batchControllerClient = BatchControllerClient.create(batchControllerSettings)) {
             Batch.Builder builder = Batch.newBuilder();
             this.buildBatch(builder, runContext);
 

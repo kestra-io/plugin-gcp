@@ -10,6 +10,7 @@ import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClient;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminSettings;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
+import com.google.cloud.bigtable.data.v2.stub.EnhancedBigtableStubSettings;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
@@ -19,6 +20,7 @@ import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.CredentialService;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.grpc.ManagedChannelBuilder;
@@ -73,15 +75,25 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
     @PluginProperty(group = "advanced")
     protected Property<String> emulatorHost;
 
-    protected BigtableDataClient dataClient(RunContext runContext)
+    // Null with the emulator, which needs no credentials. Close the proxy factory with GcpClientProxy.scope.
+    protected GcpConnection connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
+        return runContext.render(this.emulatorHost).as(String.class).isPresent() ? null : CredentialService.connection(runContext, this);
+    }
+
+    protected BigtableDataClient dataClient(RunContext runContext, GcpConnection conn)
         throws IllegalVariableEvaluationException, IOException {
+        return BigtableDataClient.create(dataSettings(runContext, conn));
+    }
+
+    BigtableDataSettings dataSettings(RunContext runContext, GcpConnection conn)
+        throws IllegalVariableEvaluationException {
         String rProjectId = runContext.render(this.projectId).as(String.class)
             .orElseThrow(() -> new IllegalVariableEvaluationException("Missing required projectId"));
         String rInstanceId = runContext.render(this.instanceId).as(String.class)
             .orElseThrow(() -> new IllegalVariableEvaluationException("Missing required instanceId"));
         Optional<String> rEmulatorHost = runContext.render(this.emulatorHost).as(String.class);
 
-        BigtableDataSettings.Builder settingsBuilder = BigtableDataSettings.newBuilder()
+        var settingsBuilder = BigtableDataSettings.newBuilder()
             .setProjectId(rProjectId)
             .setInstanceId(rInstanceId);
 
@@ -91,16 +103,19 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
                 .setEndpoint(rEmulatorHost.get())
                 .setTransportChannelProvider(emulatorTransportChannelProvider(rEmulatorHost.get()));
         } else {
-            var conn = CredentialService.connection(runContext, this);
             settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
             var stub = settingsBuilder.stubSettings();
             stub.setTransportChannelProvider(GcpClientProxy.grpc(stub.getTransportChannelProvider(), conn));
+            // The data client re-enables DirectPath on its own unless it is forced off, which would bypass the proxy.
+            if (GcpClientProxy.hasProxy(conn)) {
+                stub.setDirectPathConfig(EnhancedBigtableStubSettings.DirectPathConfig.FORCED_OFF);
+            }
         }
 
-        return BigtableDataClient.create(settingsBuilder.build());
+        return settingsBuilder.build();
     }
 
-    protected BigtableTableAdminClient adminClient(RunContext runContext)
+    protected BigtableTableAdminClient adminClient(RunContext runContext, GcpConnection conn)
         throws IllegalVariableEvaluationException, IOException {
         String rProjectId = runContext.render(this.projectId).as(String.class)
             .orElseThrow(() -> new IllegalVariableEvaluationException("Missing required projectId"));
@@ -108,7 +123,7 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
             .orElseThrow(() -> new IllegalVariableEvaluationException("Missing required instanceId"));
         Optional<String> rEmulatorHost = runContext.render(this.emulatorHost).as(String.class);
 
-        BigtableTableAdminSettings.Builder settingsBuilder = BigtableTableAdminSettings.newBuilder()
+        var settingsBuilder = BigtableTableAdminSettings.newBuilder()
             .setProjectId(rProjectId)
             .setInstanceId(rInstanceId);
 
@@ -118,7 +133,6 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
                 .setEndpoint(rEmulatorHost.get())
                 .setTransportChannelProvider(emulatorTransportChannelProvider(rEmulatorHost.get()));
         } else {
-            var conn = CredentialService.connection(runContext, this);
             settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
             var stub = settingsBuilder.stubSettings();
             stub.setTransportChannelProvider(GcpClientProxy.grpc(stub.getTransportChannelProvider(), conn));

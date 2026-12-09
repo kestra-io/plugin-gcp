@@ -46,11 +46,7 @@ import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Every client family goes through a Basic-auth proxy that is the only way out. The proxy never
- * forwards anything: it refuses the tunnel once the credentials are accepted, so the assertion is the
- * authenticated {@code CONNECT} reaching it. Targets must not be loopback, which the plugin bypasses.
- */
+// Each client family reaches an authenticated CONNECT on a Basic-auth proxy; targets are non-loopback because the plugin bypasses loopback.
 @KestraTest
 class ProxySupportTest {
     private static final String USERNAME = "qa";
@@ -266,6 +262,23 @@ class ProxySupportTest {
         assertThat(logs.stream().anyMatch(log -> log.getLevel() == Level.WARN && log.getMessage().contains("proxy")), is(true));
         logs.forEach(log -> assertThat(log.getMessage(), not(containsString("wrong-" + PASSWORD))));
         messages.forEach(message -> assertThat(message, not(containsString("wrong-" + PASSWORD))));
+    }
+
+    @Test
+    void shouldCloseTheTransportFactoryWithTheScope() throws Exception {
+        var proxy = startProxy();
+        var task = io.kestra.plugin.gcp.gcs.Delete.builder()
+            .id("t").type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
+            .uri(Property.ofValue("gs://some-bucket/some-blob"))
+            .serviceAccount(serviceAccount())
+            .proxy(proxyConfiguration(proxy, PASSWORD, null))
+            .build();
+        var conn = task.gcpConnection(runContext());
+        var request = conn.transportFactory().create().createRequestFactory().buildGetRequest(new com.google.api.client.http.GenericUrl("http://oauth2.invalid/ping"));
+
+        GcpClientProxy.scope(conn).close();
+
+        assertThrows(IllegalStateException.class, request::execute);
     }
 
     @Test

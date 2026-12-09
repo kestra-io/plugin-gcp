@@ -117,11 +117,11 @@ public class ClusterMetadata extends AbstractTask implements RunnableTask<Cluste
 
     Cluster fetch(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
         var conn = this.gcpConnection(runContext);
-        ClusterManagerSettings clusterManagerSettings = GcpClientProxy.applyGrpc(ClusterManagerSettings.newBuilder(), conn)
+        var clusterManagerSettings = GcpClientProxy.applyGrpc(ClusterManagerSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .build();
 
-        try (ClusterManagerClient client = ClusterManagerClient.create(clusterManagerSettings)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = ClusterManagerClient.create(clusterManagerSettings)) {
             return client.getCluster(
                 "projects/%s/locations/%s/clusters/%s".formatted(
                     runContext.render(clusterProjectId).as(String.class).orElse(null),

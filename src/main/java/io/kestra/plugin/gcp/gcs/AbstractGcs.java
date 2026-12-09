@@ -11,9 +11,11 @@ import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -30,7 +32,11 @@ public abstract class AbstractGcs extends AbstractTask {
     private static final Pattern SCHEME_AUTH_PATTERN = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*://[^/]*)(/.*)?$");
 
     Storage connection(RunContext runContext) throws IOException, IllegalVariableEvaluationException {
-        var conn = this.gcpConnection(runContext);
+        return storage(runContext, this.gcpConnection(runContext), projectId);
+    }
+
+    // The caller closes the proxy factory of `conn` (GcpClientProxy.scope) once the Storage is closed.
+    static Storage storage(RunContext runContext, GcpConnection conn, Property<String> projectId) throws IllegalVariableEvaluationException {
         var options = StorageOptions
             .newBuilder()
             .setCredentials(conn.credentials())

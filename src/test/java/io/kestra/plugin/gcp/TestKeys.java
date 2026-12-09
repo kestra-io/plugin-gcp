@@ -13,9 +13,7 @@ public final class TestKeys {
     private TestKeys() {
     }
 
-    /**
-     * A generated service account key whose token endpoint is the given URI: nothing real is signed.
-     */
+    // A generated service account key whose token endpoint is the given URI.
     public static Property<String> serviceAccount(String tokenUri) throws Exception {
         var generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);

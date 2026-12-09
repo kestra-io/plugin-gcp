@@ -162,10 +162,8 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
         }
 
         var lastCancelledJobId = this.lastCancelledJobId.get();
-        if (
-            jobId.equals(lastCancelledJobId)
-                || !this.lastCancelledJobId.compareAndSet(lastCancelledJobId, jobId)
-        ) {
+        if (jobId.equals(lastCancelledJobId)
+            || !this.lastCancelledJobId.compareAndSet(lastCancelledJobId, jobId)) {
             return;
         }
 
@@ -429,15 +427,11 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
             logger.warn("Failed to cancel BigQuery job '{}' after the wait timed out", job.getJobId(), e);
         }
 
-        return new BigQueryException(
-            List.of(
-                new BigQueryError(
-                    "timeout",
-                    null,
-                    "Timed out after " + JOB_WAIT_TIMEOUT + " waiting for job '" + job.getJobId() + "' to complete; the job was cancelled"
-                )
-            )
-        );
+        return new BigQueryException(List.of(new BigQueryError(
+            "timeout",
+            null,
+            "Timed out after " + JOB_WAIT_TIMEOUT + " waiting for job '" + job.getJobId() + "' to complete; the job was cancelled"
+        )));
     }
 
     /** The client wraps an interrupt in a BigQueryException carrying no error list, so match on the cause chain. */

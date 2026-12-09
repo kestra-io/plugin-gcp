@@ -18,6 +18,7 @@ import com.google.cloud.pubsub.v1.Subscriber;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.google.pubsub.v1.ProjectSubscriptionName;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -193,12 +194,21 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
     }
 
     private Publisher<Message> publisher(final Consume task, final RunContext runContext) throws Exception {
-        ProjectSubscriptionName subscriptionName = task.createSubscription(
-            runContext,
-            runContext.render(subscription).as(String.class).orElse(null),
-            runContext.render(autoCreateSubscription).as(Boolean.class).orElse(true)
-        );
         var conn = task.gcpConnection(runContext);
+        // The factory serves the subscriber for the whole life of the trigger: it is closed when the subscriber stops.
+        var scope = GcpClientProxy.scope(conn);
+        ProjectSubscriptionName subscriptionName;
+        try {
+            subscriptionName = task.createSubscription(
+                runContext,
+                runContext.render(subscription).as(String.class).orElse(null),
+                runContext.render(autoCreateSubscription).as(Boolean.class).orElse(true),
+                conn
+            );
+        } catch (Exception e) {
+            scope.close();
+            throw e;
+        }
 
         var serdeTypeRendered = runContext.render(serdeType).as(SerdeType.class).orElseThrow();
         return Flux.create(
@@ -221,7 +231,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
                     .newBuilder(subscriptionName, receiver)
                     .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
                 AbstractPubSub.applySubscriberProxy(subscriberBuilder, conn);
-                Subscriber subscriber = subscriberBuilder.build();
+                var subscriber = subscriberBuilder.build();
 
                 this.subscriberReference.set(subscriber);
 
@@ -232,12 +242,14 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
                             public void failed(ApiService.State from, Throwable failure) {
                                 emitter.error(failure);
                                 waitForTermination.countDown();
+                                scope.close();
                             }
 
                             @Override
                             public void terminated(ApiService.State from) {
                                 emitter.complete();
                                 waitForTermination.countDown();
+                                scope.close();
                             }
                         }, MoreExecutors.directExecutor()
                     );
@@ -248,6 +260,7 @@ public class RealtimeTrigger extends AbstractTrigger implements RealtimeTriggerI
                     }
                     emitter.error(exception);
                     waitForTermination.countDown();
+                    scope.close();
                 }
             }
         );

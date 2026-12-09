@@ -5,6 +5,7 @@ import java.time.Duration;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.cloud.compute.v1.Instance;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -74,14 +75,14 @@ public class Delete extends AbstractComputeTask implements RunnableTask<Delete.O
     public Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
 
-        this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
         var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
         var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
         var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
         var rWaitUntilDeleted = runContext.render(this.waitUntilDeleted).as(Boolean.class).orElse(true);
         var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
 
-        try (var client = this.instancesClient(runContext)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
             Instance existing;
             try {
                 existing = client.get(rProjectId, rZone, rInstanceName);

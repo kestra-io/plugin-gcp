@@ -23,6 +23,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.gcs.models.Blob;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -229,41 +230,65 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
         Property<String> serviceAccount,
         Property<java.util.List<String>> scopes,
         ProxyConfiguration proxy) throws Exception {
+        var hasWork = action == ActionInterface.Action.MOVE
+            ? !destinations(blobList, action, moveDirectory, from, runContext).isEmpty()
+            : action == ActionInterface.Action.DELETE && blobList.stream().anyMatch(blob -> !isDirectory(blob));
+        if (!hasWork) {
+            return;
+        }
+
+        // One connection and one Storage for the whole batch, not one per file.
+        var connector = Delete.builder()
+            .id("archive")
+            .type(Delete.class.getName())
+            .serviceAccount(serviceAccount)
+            .proxy(proxy)
+            .projectId(projectId)
+            .scopes(scopes)
+            .build();
+        var conn = connector.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var storage = AbstractGcs.storage(runContext, conn, connector.getProjectId())) {
+            performAction(blobList, action, moveDirectory, from, runContext, storage);
+        }
+    }
+
+    static void performAction(
+        java.util.List<Blob> blobList,
+        ActionInterface.Action action,
+        Property<String> moveDirectory,
+        Property<String> from,
+        RunContext runContext,
+        Storage storage) throws Exception {
         if (action == ActionInterface.Action.DELETE) {
             for (var blob : blobList) {
-                if (blob.isDirectory() || blob.getName().endsWith("/")) {
+                if (isDirectory(blob)) {
                     continue;
                 }
-                var delete = Delete.builder()
+                Delete.builder()
                     .id("archive")
                     .type(Delete.class.getName())
                     .uri(Property.ofValue("gs://" + blob.getBucket() + "/" + blob.getName()))
-                    .serviceAccount(serviceAccount)
-                    .proxy(proxy)
-                    .projectId(projectId)
-                    .scopes(scopes)
-                    .build();
-                delete.run(runContext);
+                    .build()
+                    .run(runContext, storage);
             }
         } else if (action == ActionInterface.Action.MOVE) {
             var targets = destinations(blobList, action, moveDirectory, from, runContext);
             for (var entry : targets.entrySet()) {
                 var blob = entry.getKey();
-                var targetUri = entry.getValue();
-                var copy = Copy.builder()
+                Copy.builder()
                     .id("archive")
                     .type(Copy.class.getName())
                     .from(Property.ofValue("gs://" + blob.getBucket() + "/" + blob.getName()))
-                    .to(Property.ofValue(targetUri))
+                    .to(Property.ofValue(entry.getValue()))
                     .delete(Property.ofValue(true))
-                    .serviceAccount(serviceAccount)
-                    .proxy(proxy)
-                    .projectId(projectId)
-                    .scopes(scopes)
-                    .build();
-                copy.run(runContext);
+                    .build()
+                    .run(runContext, storage);
             }
         }
+    }
+
+    private static boolean isDirectory(Blob blob) {
+        return blob.isDirectory() || blob.getName().endsWith("/");
     }
 
     @Override
@@ -282,49 +307,47 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
             .allVersions(this.allVersions)
             .maxFiles(this.maxFiles)
             .build();
-        List.Output run = task.run(runContext);
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, this.projectId)) {
+            List.Output run = task.run(runContext, connection);
 
-        Storage connection = this.connection(runContext);
+            boolean rValidateChecksum = runContext.render(this.validateChecksum).as(Boolean.class).orElse(false);
 
-        boolean rValidateChecksum = runContext.render(this.validateChecksum).as(Boolean.class).orElse(false);
+            java.util.List<Blob> list = run
+                .getBlobs()
+                .stream()
+                .map(throwFunction(blob ->
+                {
+                    BlobId source = BlobId.of(
+                        blob.getBucket(),
+                        blob.getName()
+                    );
+                    File tempFile = Download.download(runContext, connection, source, rValidateChecksum);
 
-        java.util.List<Blob> list = run
-            .getBlobs()
-            .stream()
-            .map(throwFunction(blob ->
-            {
-                BlobId source = BlobId.of(
-                    blob.getBucket(),
-                    blob.getName()
-                );
-                File tempFile = Download.download(runContext, connection, source, rValidateChecksum);
+                    return blob.withUri(runContext.storage().putFile(tempFile));
+                }))
+                .collect(Collectors.toList());
 
-                return blob.withUri(runContext.storage().putFile(tempFile));
-            }))
-            .collect(Collectors.toList());
+            Map<String, URI> outputFiles = list.stream()
+                .filter(blob -> !blob.isDirectory())
+                .map(blob -> new AbstractMap.SimpleEntry<>(blob.getName(), blob.getUri()))
+                .collect(Collectors.toMap(entry -> entry.getKey(), entry -> entry.getValue()));
 
-        Map<String, URI> outputFiles = list.stream()
-            .filter(blob -> !blob.isDirectory())
-            .map(blob -> new AbstractMap.SimpleEntry<>(blob.getName(), blob.getUri()))
-            .collect(Collectors.toMap(entry -> entry.getKey(), entry -> entry.getValue()));
+            Downloads.performAction(
+                run.getBlobs(),
+                runContext.render(this.action).as(Action.class).orElse(Action.NONE),
+                this.moveDirectory,
+                this.from,
+                runContext,
+                connection
+            );
 
-        Downloads.performAction(
-            run.getBlobs(),
-            runContext.render(this.action).as(Action.class).orElse(Action.NONE),
-            this.moveDirectory,
-            this.from,
-            runContext,
-            this.projectId,
-            this.serviceAccount,
-            this.scopes,
-            this.proxy
-        );
-
-        return Output
-            .builder()
-            .blobs(list)
-            .outputFiles(outputFiles)
-            .build();
+            return Output
+                .builder()
+                .blobs(list)
+                .outputFiles(outputFiles)
+                .build();
+        }
     }
 
     @Builder

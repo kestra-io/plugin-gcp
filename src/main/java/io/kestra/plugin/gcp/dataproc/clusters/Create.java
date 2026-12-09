@@ -148,12 +148,12 @@ public class Create extends AbstractTask implements RunnableTask<Create.Output> 
         String clusterName = runContext.render(this.clusterName);
 
         var conn = this.gcpConnection(runContext);
-        ClusterControllerSettings settings = GcpClientProxy.applyGrpc(ClusterControllerSettings.newBuilder(), conn)
+        var settings = GcpClientProxy.applyGrpc(ClusterControllerSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(region + DATAPROC_GOOGLEAPIS)
             .build();
 
-        try (ClusterControllerClient client = ClusterControllerClient.create(settings)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = ClusterControllerClient.create(settings)) {
             ClusterConfig config = getConfig(runContext);
 
             Cluster cluster = Cluster.newBuilder()

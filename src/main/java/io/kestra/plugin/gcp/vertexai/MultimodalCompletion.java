@@ -23,6 +23,7 @@ import io.kestra.core.models.flows.State;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotEmpty;
@@ -120,7 +121,8 @@ public class MultimodalCompletion extends AbstractGenerativeAi implements Runnab
         String region = runContext.render(this.getRegion()).as(String.class).orElseThrow();
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
-        try (VertexAI vertexAI = this.buildVertexAI(runContext, projectId, region)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var vertexAI = this.buildVertexAI(conn, projectId, region)) {
             var model = buildModel(modelId, vertexAI);
             var parts = contents.stream()
                 .map(content ->

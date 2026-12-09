@@ -47,11 +47,9 @@ public abstract class AbstractDataflow extends AbstractTask implements DataflowC
 
     static String requireProjectId(RunContext runContext, Property<String> projectId) throws Exception {
         return runContext.render(projectId).as(String.class)
-            .orElseThrow(
-                () -> new IllegalStateException(
-                    "Missing projectId — set projectId or use a service account whose key contains a project_id"
-                )
-            );
+            .orElseThrow(() -> new IllegalStateException(
+                "Missing projectId — set projectId or use a service account whose key contains a project_id"
+            ));
     }
 
     // Static entry point does not write an inferred project id back. Trigger assigns it itself.

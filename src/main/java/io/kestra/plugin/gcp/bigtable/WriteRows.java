@@ -8,6 +8,7 @@ import com.google.cloud.bigtable.data.v2.models.BulkMutation;
 import com.google.cloud.bigtable.data.v2.models.MutateRowsException;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -159,7 +160,8 @@ public class WriteRows extends AbstractBigtable implements RunnableTask<WriteRow
             bulkMutation.add(entry);
         }
 
-        try (BigtableDataClient client = this.dataClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = this.dataClient(runContext, conn)) {
             try {
                 client.bulkMutateRows(bulkMutation);
             } catch (MutateRowsException e) {

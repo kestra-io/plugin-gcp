@@ -187,7 +187,8 @@ public class Trigger extends AbstractTrigger
 
         List<Row> matchedRows = new ArrayList<>();
 
-        try (BigtableDataClient client = clientFactory.dataClient(runContext)) {
+        var conn = clientFactory.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = clientFactory.dataClient(runContext, conn)) {
             Query query = Query.create(rTableId).limit(rMaxRows);
 
             if (rPrefix.isPresent()) {

@@ -2,6 +2,7 @@ package io.kestra.plugin.gcp.rcs;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 
@@ -62,7 +63,7 @@ public abstract class AbstractRcs extends AbstractTask {
         return HttpConfiguration.builder()
             .timeout(
                 TimeoutConfiguration.builder()
-                    .readIdleTimeout(Property.ofValue(java.time.Duration.ofSeconds(60)))
+                    .readIdleTimeout(Property.ofValue(Duration.ofSeconds(60)))
                     .build()
             )
             .proxy(GcpClientProxy.proxyConfiguration(conn))

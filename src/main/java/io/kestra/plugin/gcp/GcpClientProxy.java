@@ -1,5 +1,7 @@
 package io.kestra.plugin.gcp;
 
+import java.io.IOException;
+
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.httpjson.InstantiatingHttpJsonChannelProvider;
@@ -11,10 +13,7 @@ import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.plugin.gcp.shared.GcpGrpcProxy;
 
-/**
- * Applies the resolved {@code proxy} to the transports of the Google clients. Every method returns its
- * input unchanged when the connection has no proxy, so tasks without a proxy behave as before.
- */
+// Every method returns its input unchanged without a proxy, so tasks without one behave as before.
 public final class GcpClientProxy {
     public static final String PROXY_TITLE = "Proxy";
     public static final String PROXY_DESCRIPTION = """
@@ -27,6 +26,26 @@ public final class GcpClientProxy {
     private GcpClientProxy() {
     }
 
+    // Closing it never throws, so it can sit in a try-with-resources next to the client.
+    public interface Scope extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    // Closes the proxy transport factory (a no-op without a proxy) once the client built from `conn` is closed.
+    public static Scope scope(GcpConnection conn) {
+        return () ->
+        {
+            if (conn != null && conn.transportFactory() != null) {
+                try {
+                    conn.transportFactory().close();
+                } catch (IOException ignored) {
+                    // nothing left to release
+                }
+            }
+        };
+    }
+
     public static boolean hasProxy(GcpConnection conn) {
         return conn != null && conn.proxy() != null;
     }
@@ -35,10 +54,7 @@ public final class GcpClientProxy {
         return HttpTransportOptions.newBuilder().setHttpTransportFactory(conn.transportFactory()).build();
     }
 
-    /**
-     * Keeps the endpoint, pool and channel configuration of {@code current}, and adds the proxy detector.
-     * DirectPath is disabled because it would bypass the proxy.
-     */
+    // Keeps the endpoint and pool of `current`; DirectPath is disabled because it would bypass the proxy.
     public static TransportChannelProvider grpc(TransportChannelProvider current, GcpConnection conn) {
         if (!hasProxy(conn)) {
             return current;
@@ -79,9 +95,7 @@ public final class GcpClientProxy {
             .build();
     }
 
-    /**
-     * Null without a proxy, which is what the core {@code HttpConfiguration} expects.
-     */
+    // Null without a proxy, which is what the core HttpConfiguration expects.
     public static ProxyConfiguration proxyConfiguration(GcpConnection conn) {
         return hasProxy(conn) ? conn.proxy().toProxyConfiguration() : null;
     }

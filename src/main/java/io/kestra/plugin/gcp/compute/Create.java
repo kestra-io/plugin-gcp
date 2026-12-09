@@ -15,6 +15,7 @@ import com.google.cloud.compute.v1.NetworkInterface;
 import com.google.cloud.compute.v1.Scheduling;
 import com.google.cloud.compute.v1.Tags;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -163,8 +164,8 @@ public class Create extends AbstractComputeTask implements RunnableTask<Abstract
     public Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
 
-        // credentials() first: it fills projectId from the service account when it's not set.
-        this.credentials(runContext);
+        // gcpConnection() first: it fills projectId from the service account when it's not set.
+        var conn = this.gcpConnection(runContext);
         var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
         var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
         var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
@@ -175,7 +176,7 @@ public class Create extends AbstractComputeTask implements RunnableTask<Abstract
 
         logger.info("Creating Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-        try (var client = this.instancesClient(runContext)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
             var operationFuture = client.insertAsync(rProjectId, rZone, instanceResource);
 
             // killed mid-create? delete the half-built VM so it stops billing.

@@ -190,8 +190,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
 
         try {
             var mapper = JacksonMapper.ofJson();
-            var map = mapper.readValue(payload, new TypeReference<Map<String, Object>>() {
-            });
+            var map = mapper.readValue(payload, new TypeReference<Map<String, Object>>() {});
 
             var budgetDisplayName = (String) map.get("budgetDisplayName");
             var costAmount = map.get("costAmount") != null ? Double.parseDouble(map.get("costAmount").toString()) : 0.0;
@@ -292,7 +291,8 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         URI fileUri,
         Double thresholdRatio,
         Double thresholdAmount,
-        Logger logger) throws Exception {
+        Logger logger
+    ) throws Exception {
         var matched = new ArrayList<BudgetAlert>();
         try (var is = runContext.storage().getFile(fileUri)) {
             var messages = FileSerde.readAll(is, Message.class).collectList().block();
@@ -335,7 +335,8 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         BudgetAlert alert,
         Double thresholdRatio,
         Double thresholdAmount,
-        Logger logger) {
+        Logger logger
+    ) {
         var hasConfiguredThreshold = thresholdRatio != null || thresholdAmount != null;
         if (!hasConfiguredThreshold && alert.getAlertThresholdExceeded() == null) {
             logger.debug(
@@ -440,6 +441,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
     public static class Output implements io.kestra.core.models.tasks.Output {
         @Schema(
             title = "The primary or first matched budget alert",
+
             description = """
                 Convenience shortcut for `budgetAlerts.getFirst()`."""
         )

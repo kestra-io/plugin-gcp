@@ -18,6 +18,8 @@ import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Subscriber;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
@@ -202,10 +204,18 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             throw new IllegalArgumentException("'maxDuration' or 'maxRecords' must be set to avoid an infinite loop");
         }
 
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            return this.consume(runContext, conn);
+        }
+    }
+
+    private Output consume(RunContext runContext, GcpConnection conn) throws Exception {
         var subscriptionName = this.createSubscription(
             runContext,
             runContext.render(subscription).as(String.class).orElseThrow(),
-            runContext.render(autoCreateSubscription).as(Boolean.class).orElseThrow()
+            runContext.render(autoCreateSubscription).as(Boolean.class).orElseThrow(),
+            conn
         );
         var total = new AtomicInteger();
         var started = ZonedDateTime.now();
@@ -229,7 +239,6 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                     latch.countDown();
                 }
             };
-            var conn = this.gcpConnection(runContext);
             var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
                 .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
             applySubscriberProxy(subscriberBuilder, conn);

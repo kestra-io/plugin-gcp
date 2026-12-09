@@ -25,7 +25,9 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -81,8 +83,7 @@ public abstract class AbstractComputeTask extends AbstractTask {
     @Builder.Default
     private final AtomicBoolean isKilled = new AtomicBoolean(false);
 
-    protected InstancesClient instancesClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var conn = this.gcpConnection(runContext);
+    protected InstancesClient instancesClient(GcpConnection conn) throws IOException {
         var settings = GcpClientProxy.applyHttpJson(InstancesSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .build();
@@ -120,20 +121,26 @@ public abstract class AbstractComputeTask extends AbstractTask {
     }
 
     protected void safelyStop(RunContext runContext, String projectId, String zone, String instanceName) {
-        try (var client = this.instancesClient(runContext)) {
-            runContext.logger().warn("Task killed, stopping instance '{}' to stop billing", instanceName);
-            // wait for the request to land, close() below won't flush it for us.
-            client.stopAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        try {
+            var conn = this.gcpConnection(runContext);
+            try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
+                runContext.logger().warn("Task killed, stopping instance '{}' to stop billing", instanceName);
+                // wait for the request to land, close() below won't flush it for us.
+                client.stopAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            }
         } catch (Exception e) {
             runContext.logger().warn("Could not stop instance '{}' on kill: {}", instanceName, e.getMessage());
         }
     }
 
     protected void safelyDelete(RunContext runContext, String projectId, String zone, String instanceName) {
-        try (var client = this.instancesClient(runContext)) {
-            runContext.logger().warn("Task killed, deleting instance '{}' to stop billing", instanceName);
-            // wait for the request to land, close() below won't flush it for us.
-            client.deleteAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        try {
+            var conn = this.gcpConnection(runContext);
+            try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
+                runContext.logger().warn("Task killed, deleting instance '{}' to stop billing", instanceName);
+                // wait for the request to land, close() below won't flush it for us.
+                client.deleteAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            }
         } catch (Exception e) {
             runContext.logger().warn("Could not delete instance '{}' on kill: {}", instanceName, e.getMessage());
         }

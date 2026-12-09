@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
 
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -94,35 +95,39 @@ public class Publish extends AbstractPubSub implements RunnableTask<Publish.Outp
     public Publish.Output run(RunContext runContext) throws Exception {
         boolean hasOrderingKeys = checkForOrderingKeys(runContext);
 
-        var publisher = this.createPublisher(
-            AbstractPubSub.PublisherOptions.builder()
-                .runContext(runContext)
-                .enableMessageOrdering(hasOrderingKeys)
-                .build()
-        );
-
-        List<ApiFuture<String>> futures = new ArrayList<>();
+        var conn = this.gcpConnection(runContext);
         Integer count;
-        try {
-            count = io.kestra.core.models.property.Data.from(from)
-                .readAs(runContext, Message.class, map -> JacksonMapper.toMap(map, Message.class))
-                .map(throwFunction(message ->
-                {
-                    futures.add(publisher.publish(message.to(runContext, runContext.render(this.serdeType).as(SerdeType.class).orElseThrow())));
-                    if (futures.size() >= MAX_PENDING_MESSAGES) {
-                        awaitPublished(futures);
-                    }
-                    return 1;
-                }))
-                .reduce(Integer::sum)
-                .blockOptional()
-                .orElse(0);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var publisher = this.createPublisher(
+                AbstractPubSub.PublisherOptions.builder()
+                    .runContext(runContext)
+                    .enableMessageOrdering(hasOrderingKeys)
+                    .build(),
+                conn
+            );
 
-            // publish() is asynchronous, so wait for the results to fail the task on errors such as a missing topic
-            awaitPublished(futures);
-        } finally {
-            publisher.shutdown();
-            publisher.awaitTermination(1, TimeUnit.MINUTES);
+            List<ApiFuture<String>> futures = new ArrayList<>();
+            try {
+                count = io.kestra.core.models.property.Data.from(from)
+                    .readAs(runContext, Message.class, map -> JacksonMapper.toMap(map, Message.class))
+                    .map(throwFunction(message ->
+                    {
+                        futures.add(publisher.publish(message.to(runContext, runContext.render(this.serdeType).as(SerdeType.class).orElseThrow())));
+                        if (futures.size() >= MAX_PENDING_MESSAGES) {
+                            awaitPublished(futures);
+                        }
+                        return 1;
+                    }))
+                    .reduce(Integer::sum)
+                    .blockOptional()
+                    .orElse(0);
+
+                // publish() is asynchronous, so wait for the results to fail the task on errors such as a missing topic
+                awaitPublished(futures);
+            } finally {
+                publisher.shutdown();
+                publisher.awaitTermination(1, TimeUnit.MINUTES);
+            }
         }
 
         // metrics

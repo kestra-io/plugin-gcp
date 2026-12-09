@@ -14,13 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * In-process HTTP proxy that answers 407 until it receives the expected {@code Proxy-Authorization}.
- * Once authenticated, absolute-form requests get a canned OAuth2 token (so a service account can
- * refresh through it) and every {@code CONNECT} tunnel is refused with 403: the request is never
- * forwarded, so no test reaches the real network. The proxy itself listens on loopback, which is fine:
- * only the targets are ever bypassed by the plugin.
- */
+// In-process HTTP proxy: 407 until the expected Proxy-Authorization, then a canned token for plain requests and 403 for every CONNECT.
 public final class TestProxy implements AutoCloseable {
     public record Attempt(String request, String authorization, int status) {
     }

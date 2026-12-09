@@ -10,7 +10,6 @@ import java.util.*;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.cloud.storage.BlobId;
-import com.google.cloud.storage.Storage;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
@@ -97,13 +96,13 @@ import static io.kestra.core.models.triggers.StatefulTriggerService.*;
     }
 )
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, GcpInterface, ListInterface, ActionInterface, StatefulTriggerInterface {
+    private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
 
     @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
     @PluginProperty(group = "connection")
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private ProxyConfiguration proxy;
-    private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
 
     @Builder.Default
     private final Duration interval = Duration.ofSeconds(60);
@@ -188,12 +187,13 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .maxFiles(maxFiles)
             .build();
 
-        var blobs = listTask.run(runContext).getBlobs();
-        if (blobs.isEmpty()) {
-            return Optional.empty();
-        }
+        var conn = listTask.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, listTask.getProjectId())) {
+            var blobs = listTask.run(runContext, connection).getBlobs();
+            if (blobs.isEmpty()) {
+                return Optional.empty();
+            }
 
-        try (Storage connection = listTask.connection(runContext)) {
             var rOn = runContext.render(on).as(On.class).orElse(On.CREATE_OR_UPDATE);
             var rStateKey = runContext.render(stateKey).as(String.class).orElse(defaultKey(context.getNamespace(), context.getFlowId(), id));
             var rStateTtl = runContext.render(stateTtl).as(Duration.class);
@@ -237,15 +237,13 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 File downloaded = Download.download(runContext, connection, BlobId.of(blob.getBucket(), blob.getName()), false);
                 URI kestraUri = runContext.storage().putFile(downloaded);
 
-                toFire.add(
-                    TriggeredBlob.builder()
-                        .blob(blob.withUri(kestraUri))
-                        .changeType(candidate.changeType())
-                        .build()
-                );
+                toFire.add(TriggeredBlob.builder()
+                    .blob(blob.withUri(kestraUri))
+                    .changeType(candidate.changeType())
+                    .build());
             }
 
-            Downloads.performAction(actionBlobs, rAction, moveDirectory, from, runContext, projectId, serviceAccount, scopes, proxy);
+            Downloads.performAction(actionBlobs, rAction, moveDirectory, from, runContext, connection);
 
             writeState(runContext, rStateKey, state, rStateTtl);
 
@@ -254,8 +252,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
     }
 
-    private record Candidate(Blob blob, ChangeType changeType) {
-    }
+    private record Candidate(Blob blob, ChangeType changeType) {}
 
     public enum ChangeType {
         CREATE,

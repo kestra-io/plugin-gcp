@@ -215,10 +215,8 @@ public class Upload extends AbstractGcs implements RunnableTask<Upload.Output> {
         MessageDigest md5Digest = computeLocally ? MessageDigest.getInstance("MD5") : null;
         CRC32C crc32c = computeLocally ? new CRC32C() : null;
 
-        try (
-            InputStream rawData = runContext.storage().getFile(from);
-            InputStream data = computeLocally ? new DigestInputStream(rawData, md5Digest) : rawData
-        ) {
+        try (InputStream rawData = runContext.storage().getFile(from);
+             InputStream data = computeLocally ? new DigestInputStream(rawData, md5Digest) : rawData) {
             long size = 0;
             try (WriteChannel writer = connection.writer(destination)) {
                 byte[] buffer = new byte[10_240];
@@ -272,7 +270,8 @@ public class Upload extends AbstractGcs implements RunnableTask<Upload.Output> {
         boolean rValidateChecksum,
         Storage connection,
         BlobId blobId,
-        Logger logger) {
+        Logger logger
+    ) {
         if (rExpectedMd5 != null && !rExpectedMd5.equals(computedMd5)) {
             throw new IllegalStateException(
                 "Source MD5 mismatch: expected=" + rExpectedMd5 + ", computed=" + computedMd5
