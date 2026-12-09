@@ -23,6 +23,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.vertexai.models.TaskType;
 
@@ -206,12 +207,14 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
         var inputTexts = hasSingleText ? List.of(rText) : rTexts;
 
         if (inputTexts.size() > MAX_BATCH_SIZE) {
-            throw new IllegalArgumentException(String.format(
-                "Batch size of %d exceeds the maximum allowed batch size of %d instances per request. Please split your texts into batches of up to %d.",
-                inputTexts.size(),
-                MAX_BATCH_SIZE,
-                MAX_BATCH_SIZE
-            ));
+            throw new IllegalArgumentException(
+                String.format(
+                    "Batch size of %d exceeds the maximum allowed batch size of %d instances per request. Please split your texts into batches of up to %d.",
+                    inputTexts.size(),
+                    MAX_BATCH_SIZE,
+                    MAX_BATCH_SIZE
+                )
+            );
         }
 
         var rTaskType = this.taskType != null
@@ -230,7 +233,8 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
             ? runContext.render(this.autoTruncate).as(Boolean.class).orElse(true)
             : true;
 
-        var credentials = this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
+        var credentials = conn.credentials();
 
         if (rProjectId == null) {
             if (credentials instanceof ServiceAccountCredentials sac) {
@@ -246,7 +250,7 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
 
         var credentialsProvider = FixedCredentialsProvider.create(credentials);
 
-        var settings = PredictionServiceSettings.newBuilder()
+        var settings = GcpClientProxy.applyGrpc(PredictionServiceSettings.newBuilder(), conn)
             .setEndpoint(rRegion + "-aiplatform.googleapis.com:443")
             .setCredentialsProvider(credentialsProvider)
             .build();
@@ -330,11 +334,13 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
         }
 
         if (allEmbeddings.size() != inputTexts.size()) {
-            throw new IllegalStateException(String.format(
-                "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
-                allEmbeddings.size(),
-                inputTexts.size()
-            ));
+            throw new IllegalStateException(
+                String.format(
+                    "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
+                    allEmbeddings.size(),
+                    inputTexts.size()
+                )
+            );
         }
 
         runContext.metric(Counter.of("embeddings.count", allEmbeddings.size()));

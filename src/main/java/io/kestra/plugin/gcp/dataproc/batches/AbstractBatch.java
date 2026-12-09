@@ -16,6 +16,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.utils.Slugify;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -79,8 +80,9 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
             batchId = batchId.substring(0, 63);
         }
 
-        BatchControllerSettings batchControllerSettings = BatchControllerSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+        var conn = this.gcpConnection(runContext);
+        BatchControllerSettings batchControllerSettings = GcpClientProxy.applyGrpc(BatchControllerSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(region + "-dataproc.googleapis.com:443")
             .build();
 

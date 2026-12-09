@@ -17,7 +17,9 @@ import com.google.cloud.spanner.Type;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.CredentialService;
+import io.kestra.plugin.gcp.shared.GcpGrpcProxy;
 
 public class SpannerService {
     public static Spanner spannerClient(RunContext runContext, SpannerConnectionInterface connection) throws IllegalVariableEvaluationException, IOException {
@@ -32,7 +34,12 @@ public class SpannerService {
             optionsBuilder.setEmulatorHost(rEmulatorHost.get());
             optionsBuilder.setCredentials(NoCredentials.getInstance());
         } else {
-            optionsBuilder.setCredentials(CredentialService.connection(runContext, connection).credentials());
+            var conn = CredentialService.connection(runContext, connection);
+            optionsBuilder.setCredentials(conn.credentials());
+            if (GcpClientProxy.hasProxy(conn)) {
+                var detector = GcpGrpcProxy.detector(conn.proxy());
+                optionsBuilder.setChannelConfigurator(channel -> channel.proxyDetector(detector));
+            }
         }
 
         return optionsBuilder.build().getService();

@@ -11,6 +11,7 @@ import com.google.cloud.billing.v1.CloudBillingSettings;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import lombok.*;
@@ -24,10 +25,10 @@ import lombok.experimental.SuperBuilder;
 public abstract class AbstractBilling extends AbstractTask {
 
     protected CloudBillingClient cloudBillingClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var credentials = this.credentials(runContext);
-        var settingsBuilder = CloudBillingSettings.newBuilder();
-        if (credentials != null) {
-            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(credentials));
+        var conn = this.gcpConnection(runContext);
+        var settingsBuilder = GcpClientProxy.applyGrpc(CloudBillingSettings.newBuilder(), conn);
+        if (conn.credentials() != null) {
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         if (this.projectId != null) {
             runContext.render(this.projectId).as(String.class).ifPresent(settingsBuilder::setQuotaProjectId);
@@ -36,10 +37,10 @@ public abstract class AbstractBilling extends AbstractTask {
     }
 
     protected BudgetServiceClient budgetServiceClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var credentials = this.credentials(runContext);
-        var settingsBuilder = BudgetServiceSettings.newBuilder();
-        if (credentials != null) {
-            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(credentials));
+        var conn = this.gcpConnection(runContext);
+        var settingsBuilder = GcpClientProxy.applyGrpc(BudgetServiceSettings.newBuilder(), conn);
+        if (conn.credentials() != null) {
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         if (this.projectId != null) {
             runContext.render(this.projectId).as(String.class).ifPresent(settingsBuilder::setQuotaProjectId);
@@ -50,7 +51,7 @@ public abstract class AbstractBilling extends AbstractTask {
     protected IllegalStateException handleApiException(ApiException e, String operation, String requiredPermission) {
         return new IllegalStateException(
             "Google Cloud Billing API error during " + operation + " (Status: " + e.getStatusCode().getCode() + "). " +
-            "Ensure the necessary API is enabled and caller has '" + requiredPermission + "' permission. Details: " + e.getMessage(),
+                "Ensure the necessary API is enabled and caller has '" + requiredPermission + "' permission. Details: " + e.getMessage(),
             e
         );
     }

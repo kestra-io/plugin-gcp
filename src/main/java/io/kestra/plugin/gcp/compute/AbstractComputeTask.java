@@ -24,6 +24,7 @@ import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -81,8 +82,9 @@ public abstract class AbstractComputeTask extends AbstractTask {
     private final AtomicBoolean isKilled = new AtomicBoolean(false);
 
     protected InstancesClient instancesClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var settings = InstancesSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+        var conn = this.gcpConnection(runContext);
+        var settings = GcpClientProxy.applyHttpJson(InstancesSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .build();
 
         return InstancesClient.create(settings);

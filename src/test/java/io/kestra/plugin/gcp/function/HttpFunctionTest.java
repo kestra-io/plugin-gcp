@@ -79,7 +79,7 @@ class HttpFunctionTest {
 
     private Duration readIdleTimeout(HttpFunction task, Map<String, Object> variables) throws Exception {
         RunContext runContext = runContextFactory.of(variables);
-        HttpConfiguration configuration = task.httpConfiguration(runContext);
+        HttpConfiguration configuration = task.httpConfiguration(runContext, null);
 
         return runContext.render(configuration.getTimeout().getReadIdleTimeout()).as(Duration.class).orElseThrow();
     }

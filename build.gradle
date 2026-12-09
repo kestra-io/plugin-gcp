@@ -18,6 +18,10 @@ def isBuildSnapshot = version.toString().endsWith("-SNAPSHOT")
 repositories {
     google()
     mavenCentral()
+    // Temporary: local plugin-gcp-lib snapshot (proxy support). Remove before merge, once the lib is released.
+    mavenLocal {
+        content { includeModule("io.kestra.plugin", "plugin-gcp-lib") }
+    }
     if (isBuildSnapshot) {
         maven { url "https://central.sonatype.com/repository/maven-snapshots/" }
     }
@@ -76,7 +80,7 @@ dependencies {
     compileOnly group: 'dev.failsafe', name: 'failsafe'
 
     // Shared kernel: GcpInterface / CredentialService / AbstractTask
-    api 'io.kestra.plugin:plugin-gcp-lib:1.1.4'
+    api 'io.kestra.plugin:plugin-gcp-lib:1.1.5-SNAPSHOT'
 
     // Google libraries are managed by the the Kestra Platform so they are aligned on all plugins
     api 'com.google.cloud:google-cloud-storage'

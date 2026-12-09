@@ -5,12 +5,12 @@ import java.util.Map;
 
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.rpc.FixedHeaderProvider;
-import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.bigquery.datatransfer.v1.DataTransferServiceClient;
 import com.google.cloud.bigquery.datatransfer.v1.DataTransferServiceSettings;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import lombok.EqualsAndHashCode;
@@ -27,10 +27,10 @@ import lombok.experimental.SuperBuilder;
 public abstract class AbstractDataTransfer extends AbstractTask {
 
     protected DataTransferServiceClient connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        GoogleCredentials credentials = this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
 
-        DataTransferServiceSettings settings = DataTransferServiceSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(credentials))
+        var settings = GcpClientProxy.applyGrpc(DataTransferServiceSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setHeaderProvider(FixedHeaderProvider.create(Map.of("user-agent", "Kestra/" + runContext.version())))
             .build();
 

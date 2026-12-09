@@ -10,6 +10,7 @@ import com.google.api.services.dataflow.Dataflow;
 import com.google.api.services.dataflow.model.Job;
 import com.google.auth.oauth2.GoogleCredentials;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -18,6 +19,7 @@ import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.CredentialService;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -68,6 +70,12 @@ import static io.kestra.core.models.triggers.StatefulTriggerService.*;
 )
 public class Trigger extends AbstractTrigger
     implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, DataflowConnectionInterface, StatefulTriggerInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
 
     @Schema(
         title = "The GCP project ID",
@@ -236,7 +244,7 @@ public class Trigger extends AbstractTrigger
         // Triggers do not extend AbstractTask, so mirror credentials(): write the resolved project id back.
         var connection = CredentialService.connection(runContext, this);
         this.projectId = connection.projectId();
-        return buildDataflowClient(connection.credentials());
+        return GcpClientProxy.hasProxy(connection) ? AbstractDataflow.createDataflowClient(connection) : buildDataflowClient(connection.credentials());
     }
 
     protected Dataflow buildDataflowClient(GoogleCredentials credentials) throws Exception {

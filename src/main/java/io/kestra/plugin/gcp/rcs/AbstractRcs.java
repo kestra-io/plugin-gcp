@@ -16,7 +16,9 @@ import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -45,8 +47,8 @@ public abstract class AbstractRcs extends AbstractTask {
     @JsonIgnore
     protected String baseUrl = "https://rcsbusinessmessaging.googleapis.com";
 
-    protected String getAccessToken(RunContext runContext) throws Exception {
-        return this.credentials(runContext)
+    protected String getAccessToken(GcpConnection conn) throws Exception {
+        return conn.credentials()
             .refreshAccessToken()
             .getTokenValue();
     }
@@ -56,8 +58,20 @@ public abstract class AbstractRcs extends AbstractTask {
         return Property.ofValue(Collections.singletonList("https://www.googleapis.com/auth/rcsbusinessmessaging"));
     }
 
+    protected HttpConfiguration httpConfiguration(GcpConnection conn) {
+        return HttpConfiguration.builder()
+            .timeout(
+                TimeoutConfiguration.builder()
+                    .readIdleTimeout(Property.ofValue(java.time.Duration.ofSeconds(60)))
+                    .build()
+            )
+            .proxy(GcpClientProxy.proxyConfiguration(conn))
+            .build();
+    }
+
     protected HttpResponse<String> executeRequest(RunContext runContext, String endpointPath, String httpMethod, HttpRequest.RequestBody requestBody) throws Exception {
-        var token = getAccessToken(runContext);
+        var conn = this.gcpConnection(runContext);
+        var token = getAccessToken(conn);
         var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
 
         var renderedPath = runContext.render(endpointPath);
@@ -67,13 +81,7 @@ public abstract class AbstractRcs extends AbstractTask {
         try (
             var client = new HttpClient(
                 runContext,
-                HttpConfiguration.builder()
-                    .timeout(
-                        TimeoutConfiguration.builder()
-                            .readIdleTimeout(Property.ofValue(java.time.Duration.ofSeconds(60)))
-                            .build()
-                    )
-                    .build()
+                this.httpConfiguration(conn)
             )
         ) {
             var requestBuilder = HttpRequest.builder()

@@ -16,6 +16,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -115,8 +116,9 @@ public class ClusterMetadata extends AbstractTask implements RunnableTask<Cluste
     }
 
     Cluster fetch(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        ClusterManagerSettings clusterManagerSettings = ClusterManagerSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+        var conn = this.gcpConnection(runContext);
+        ClusterManagerSettings clusterManagerSettings = GcpClientProxy.applyGrpc(ClusterManagerSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .build();
 
         try (ClusterManagerClient client = ClusterManagerClient.create(clusterManagerSettings)) {

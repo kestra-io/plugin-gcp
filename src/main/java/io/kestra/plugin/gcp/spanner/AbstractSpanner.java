@@ -7,10 +7,12 @@ import java.util.Map;
 import com.google.cloud.spanner.*;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,6 +46,12 @@ public abstract class AbstractSpanner extends Task implements GcpInterface, Span
     @Schema(title = "The GCP scopes to be used")
     @PluginProperty(group = "connection")
     protected Property<List<String>> scopes;
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    protected ProxyConfiguration proxy;
 
     @NotNull
     @Schema(title = "The Spanner instance ID")

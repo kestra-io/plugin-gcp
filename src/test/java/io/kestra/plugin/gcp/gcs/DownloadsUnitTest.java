@@ -202,6 +202,7 @@ class DownloadsUnitTest {
                 runContext,
                 null,
                 null,
+                null,
                 null
             );
         });
@@ -232,6 +233,7 @@ class DownloadsUnitTest {
                 null,
                 null,
                 runContext,
+                null,
                 null,
                 null,
                 null

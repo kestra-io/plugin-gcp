@@ -14,6 +14,7 @@ import org.apache.commons.lang3.StringUtils;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -226,7 +227,8 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
         RunContext runContext,
         Property<String> projectId,
         Property<String> serviceAccount,
-        Property<java.util.List<String>> scopes) throws Exception {
+        Property<java.util.List<String>> scopes,
+        ProxyConfiguration proxy) throws Exception {
         if (action == ActionInterface.Action.DELETE) {
             for (var blob : blobList) {
                 if (blob.isDirectory() || blob.getName().endsWith("/")) {
@@ -237,6 +239,7 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
                     .type(Delete.class.getName())
                     .uri(Property.ofValue("gs://" + blob.getBucket() + "/" + blob.getName()))
                     .serviceAccount(serviceAccount)
+                    .proxy(proxy)
                     .projectId(projectId)
                     .scopes(scopes)
                     .build();
@@ -254,6 +257,7 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
                     .to(Property.ofValue(targetUri))
                     .delete(Property.ofValue(true))
                     .serviceAccount(serviceAccount)
+                    .proxy(proxy)
                     .projectId(projectId)
                     .scopes(scopes)
                     .build();
@@ -269,6 +273,7 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
             .type(List.class.getName())
             .projectId(this.projectId)
             .serviceAccount(this.serviceAccount)
+            .proxy(this.proxy)
             .scopes(this.scopes)
             .from(this.from)
             .filter(Property.ofValue(Filter.FILES))
@@ -311,7 +316,8 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
             runContext,
             this.projectId,
             this.serviceAccount,
-            this.scopes
+            this.scopes,
+            this.proxy
         );
 
         return Output

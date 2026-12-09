@@ -12,10 +12,12 @@ import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.CredentialService;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
@@ -52,6 +54,12 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
     @PluginProperty(group = "connection")
     protected Property<List<String>> scopes;
 
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    protected ProxyConfiguration proxy;
+
     @NotNull
     @Schema(title = "The Bigtable instance ID", description = "An instance is a container for your tables within a given GCP project.")
     @PluginProperty(group = "connection")
@@ -83,9 +91,10 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
                 .setEndpoint(rEmulatorHost.get())
                 .setTransportChannelProvider(emulatorTransportChannelProvider(rEmulatorHost.get()));
         } else {
-            settingsBuilder.setCredentialsProvider(
-                FixedCredentialsProvider.create(CredentialService.connection(runContext, this).credentials())
-            );
+            var conn = CredentialService.connection(runContext, this);
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
+            var stub = settingsBuilder.stubSettings();
+            stub.setTransportChannelProvider(GcpClientProxy.grpc(stub.getTransportChannelProvider(), conn));
         }
 
         return BigtableDataClient.create(settingsBuilder.build());
@@ -109,9 +118,10 @@ public abstract class AbstractBigtable extends Task implements GcpInterface {
                 .setEndpoint(rEmulatorHost.get())
                 .setTransportChannelProvider(emulatorTransportChannelProvider(rEmulatorHost.get()));
         } else {
-            settingsBuilder.setCredentialsProvider(
-                FixedCredentialsProvider.create(CredentialService.connection(runContext, this).credentials())
-            );
+            var conn = CredentialService.connection(runContext, this);
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
+            var stub = settingsBuilder.stubSettings();
+            stub.setTransportChannelProvider(GcpClientProxy.grpc(stub.getTransportChannelProvider(), conn));
         }
 
         return BigtableTableAdminClient.create(settingsBuilder.build());

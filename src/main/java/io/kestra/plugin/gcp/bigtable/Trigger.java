@@ -11,6 +11,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Row;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -19,6 +20,7 @@ import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -65,6 +67,12 @@ import lombok.experimental.SuperBuilder;
 )
 public class Trigger extends AbstractTrigger
     implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, GcpInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
 
     @NotNull
     @Schema(title = "The GCP project ID")
@@ -170,6 +178,7 @@ public class Trigger extends AbstractTrigger
         BigtableClientFactory clientFactory = BigtableClientFactory.builder()
             .projectId(this.projectId)
             .serviceAccount(this.serviceAccount)
+            .proxy(this.proxy)
             .impersonatedServiceAccount(this.impersonatedServiceAccount)
             .scopes(this.scopes)
             .instanceId(this.instanceId)

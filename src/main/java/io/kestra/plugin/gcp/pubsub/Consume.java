@@ -229,9 +229,11 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                     latch.countDown();
                 }
             };
-            var subscriber = Subscriber.newBuilder(subscriptionName, receiver)
-                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
-                .build();
+            var conn = this.gcpConnection(runContext);
+            var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
+                .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
+            applySubscriberProxy(subscriberBuilder, conn);
+            var subscriber = subscriberBuilder.build();
 
             this.trackConsumer(subscriber, latch, runContext.logger());
 

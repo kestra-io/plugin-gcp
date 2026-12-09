@@ -24,7 +24,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -94,10 +96,11 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
 
     @Override
     public Output run(RunContext runContext) throws Exception {
+        var conn = this.gcpConnection(runContext);
         IdTokenCredentials idTokenCredentials = IdTokenCredentials.newBuilder()
             // Cast to IdTokenProvider, not ServiceAccountCredentials: ImpersonatedCredentials also
             // implements it, so an impersonated run no longer throws ClassCastException here.
-            .setIdTokenProvider((IdTokenProvider) this.credentials(runContext).createScoped(runContext.render(this.scopes).asList(String.class)))
+            .setIdTokenProvider((IdTokenProvider) conn.credentials().createScoped(runContext.render(this.scopes).asList(String.class)))
             .setTargetAudience(runContext.render(this.url).as(String.class).orElseThrow())
             .build();
         String token = idTokenCredentials.refreshAccessToken().getTokenValue();
@@ -108,7 +111,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
 
         Logger logger = runContext.logger();
 
-        try (var client = new HttpClient(runContext, this.httpConfiguration(runContext))) {
+        try (var client = new HttpClient(runContext, this.httpConfiguration(runContext, conn))) {
             HttpRequest.HttpRequestBuilder requestBuilder = HttpRequest.builder()
                 .uri(new URI(rUrl))
                 .method(rMethod)
@@ -148,7 +151,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
         }
     }
 
-    HttpConfiguration httpConfiguration(RunContext runContext) throws IllegalVariableEvaluationException {
+    HttpConfiguration httpConfiguration(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException {
         Duration rMaxDuration = runContext.render(this.maxDuration).as(Duration.class).orElse(DEFAULT_MAX_DURATION);
 
         return HttpConfiguration.builder()
@@ -157,6 +160,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
                     .readIdleTimeout(Property.ofValue(rMaxDuration))
                     .build()
             )
+            .proxy(GcpClientProxy.proxyConfiguration(conn))
             .build();
     }
 

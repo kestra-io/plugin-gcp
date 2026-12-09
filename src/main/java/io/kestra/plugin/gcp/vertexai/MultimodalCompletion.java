@@ -120,7 +120,7 @@ public class MultimodalCompletion extends AbstractGenerativeAi implements Runnab
         String region = runContext.render(this.getRegion()).as(String.class).orElseThrow();
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
-        try (VertexAI vertexAI = new VertexAI.Builder().setProjectId(projectId).setLocation(region).setCredentials(this.credentials(runContext)).build()) {
+        try (VertexAI vertexAI = this.buildVertexAI(runContext, projectId, region)) {
             var model = buildModel(modelId, vertexAI);
             var parts = contents.stream()
                 .map(content ->

@@ -17,6 +17,7 @@ import com.google.cloud.bigquery.TableId;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
@@ -27,7 +28,6 @@ import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 import static io.kestra.core.utils.Rethrow.throwFunction;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @SuperBuilder
 @ToString
@@ -172,6 +172,7 @@ public class CopyPartitions extends AbstractPartition implements RunnableTask<Co
             .retryMessages(this.retryMessages)
             .projectId(this.projectId)
             .serviceAccount(this.serviceAccount)
+            .proxy(this.proxy)
             .scopes(this.scopes)
             .build();
 

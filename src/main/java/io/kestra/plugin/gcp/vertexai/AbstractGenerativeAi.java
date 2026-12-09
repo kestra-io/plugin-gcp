@@ -1,5 +1,7 @@
 package io.kestra.plugin.gcp.vertexai;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -7,10 +9,12 @@ import com.google.cloud.vertexai.VertexAI;
 import com.google.cloud.vertexai.api.*;
 import com.google.cloud.vertexai.generativeai.GenerativeModel;
 
+import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -56,6 +60,29 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     @PluginProperty(dynamic = true, group = "advanced")
     @Builder.Default
     private Property<String> modelId = Property.ofValue("gemini-pro");
+
+    // The SDK builds its own channel; with a proxy it must be handed a prediction client that uses the proxied one.
+    protected VertexAI buildVertexAI(RunContext runContext, String projectId, String region) throws IllegalVariableEvaluationException, IOException {
+        var conn = this.gcpConnection(runContext);
+        var builder = new VertexAI.Builder().setProjectId(projectId).setLocation(region).setCredentials(conn.credentials());
+
+        if (GcpClientProxy.hasProxy(conn)) {
+            var settings = GcpClientProxy.applyGrpc(PredictionServiceSettings.newBuilder(), conn)
+                .setEndpoint(region + "-aiplatform.googleapis.com:443")
+                .setCredentialsProvider(GcpClientProxy.credentials(conn))
+                .build();
+            builder.setPredictionClientSupplier(() ->
+            {
+                try {
+                    return PredictionServiceClient.create(settings);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        }
+
+        return builder.build();
+    }
 
     protected GenerativeModel buildModel(String modelName, VertexAI vertexAI) {
         GenerativeModel model = new GenerativeModel(modelName, vertexAI);
@@ -137,17 +164,13 @@ abstract class AbstractGenerativeAi extends AbstractTask {
 
     // common response objects
     public record Prediction(
-        @Schema(title = "Safety attributes and moderation details")
-        SafetyAttributes safetyAttributes,
+        @Schema(title = "Safety attributes and moderation details") SafetyAttributes safetyAttributes,
 
-        @Schema(title = "Citation metadata for the generated content")
-        CitationMetadata citationMetadata,
+        @Schema(title = "Citation metadata for the generated content") CitationMetadata citationMetadata,
 
         @Schema(
             title = "Generated text content; null when the candidate was blocked by safety or moderation filters (see safetyAttributes.blocked)"
-        )
-        String content
-    ) {
+        ) String content) {
         public static Prediction of(Candidate candidate) {
             var parts = candidate.getContent().getPartsList();
             var content = parts.isEmpty() ? null : parts.stream().map(Part::getText).collect(Collectors.joining());
@@ -161,9 +184,7 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     }
 
     public record CitationMetadata(
-        @Schema(title = "List of citation sources")
-        List<Citation> citations
-    ) {
+        @Schema(title = "List of citation sources") List<Citation> citations) {
         public static CitationMetadata of(com.google.cloud.vertexai.api.CitationMetadata citationMetadata) {
             return new CitationMetadata(
                 citationMetadata.getCitationsList().stream().map(citation -> new Citation(List.of(citation.getTitle()))).toList()
@@ -172,23 +193,17 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     }
 
     public record Citation(
-        @Schema(title = "Citation source titles")
-        List<String> citations
-    ) {
+        @Schema(title = "Citation source titles") List<String> citations) {
     }
 
     public record SafetyAttributes(
-        @Schema(title = "Severity scores for each safety category")
-        List<Float> scores,
+        @Schema(title = "Severity scores for each safety category") List<Float> scores,
 
-        @Schema(title = "Safety categories evaluated for the response")
-        List<String> categories,
+        @Schema(title = "Safety categories evaluated for the response") List<String> categories,
 
         @Schema(
             title = "Whether the response was blocked by safety filters or moderation reasons (SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, MODEL_ARMOR)"
-        )
-        Boolean blocked
-    ) {
+        ) Boolean blocked) {
         static SafetyAttributes of(List<SafetyRating> safetyRatingsList, Candidate.FinishReason finishReason) {
             var isBlockedByFinishReason = finishReason == Candidate.FinishReason.SAFETY
                 || finishReason == Candidate.FinishReason.RECITATION

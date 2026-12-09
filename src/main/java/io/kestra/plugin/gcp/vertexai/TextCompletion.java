@@ -8,6 +8,7 @@ import com.google.cloud.vertexai.generativeai.ContentMaker;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
@@ -21,7 +22,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @SuperBuilder
 @ToString
@@ -90,7 +90,7 @@ public class TextCompletion extends AbstractGenerativeAi implements RunnableTask
         String region = runContext.render(this.getRegion()).as(String.class).orElseThrow();
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
-        try (VertexAI vertexAI = new VertexAI.Builder().setProjectId(projectId).setLocation(region).setCredentials(this.credentials(runContext)).build()) {
+        try (VertexAI vertexAI = this.buildVertexAI(runContext, projectId, region)) {
             var model = buildModel(modelId, vertexAI);
             var content = ContentMaker.fromString(runContext.render(this.prompt).as(String.class).orElseThrow());
 

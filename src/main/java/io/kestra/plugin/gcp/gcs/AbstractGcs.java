@@ -12,6 +12,7 @@ import com.google.cloud.storage.StorageOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import lombok.EqualsAndHashCode;
@@ -29,13 +30,16 @@ public abstract class AbstractGcs extends AbstractTask {
     private static final Pattern SCHEME_AUTH_PATTERN = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*://[^/]*)(/.*)?$");
 
     Storage connection(RunContext runContext) throws IOException, IllegalVariableEvaluationException {
-        return StorageOptions
+        var conn = this.gcpConnection(runContext);
+        var options = StorageOptions
             .newBuilder()
-            .setCredentials(this.credentials(runContext))
+            .setCredentials(conn.credentials())
             .setProjectId(runContext.render(projectId).as(String.class).orElse(null))
-            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
-            .build()
-            .getService();
+            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()));
+        if (GcpClientProxy.hasProxy(conn)) {
+            options.setTransportOptions(GcpClientProxy.httpTransportOptions(conn));
+        }
+        return options.build().getService();
     }
 
     static URI encode(RunContext runContext, String blob) throws IllegalVariableEvaluationException, URISyntaxException {

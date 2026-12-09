@@ -8,8 +8,6 @@ import java.util.*;
 import io.kestra.core.http.HttpRequest;
 import io.kestra.core.http.HttpResponse;
 import io.kestra.core.http.client.HttpClient;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -101,20 +99,15 @@ public class SendFile extends AbstractRcs implements RunnableTask<SendFile.Outpu
 
             HttpResponse<String> uploadResponse;
             try (var is = runContext.storage().getFile(fileUri)) {
-                var token = getAccessToken(runContext);
+                var conn = this.gcpConnection(runContext);
+                var token = getAccessToken(conn);
                 var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
                 var targetUrl = this.baseUrl + "/upload/v1/files?agentId=" + java.net.URLEncoder.encode(rAgentId, java.nio.charset.StandardCharsets.UTF_8);
 
                 try (
                     var client = new HttpClient(
                         runContext,
-                        HttpConfiguration.builder()
-                            .timeout(
-                                TimeoutConfiguration.builder()
-                                    .readIdleTimeout(Property.ofValue(java.time.Duration.ofSeconds(60)))
-                                    .build()
-                            )
-                            .build()
+                        this.httpConfiguration(conn)
                     )
                 ) {
                     var requestBuilder = HttpRequest.builder()

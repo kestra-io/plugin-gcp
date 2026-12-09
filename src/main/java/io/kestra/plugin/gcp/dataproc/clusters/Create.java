@@ -11,6 +11,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -146,8 +147,9 @@ public class Create extends AbstractTask implements RunnableTask<Create.Output> 
         String region = runContext.render(this.region);
         String clusterName = runContext.render(this.clusterName);
 
-        ClusterControllerSettings settings = ClusterControllerSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+        var conn = this.gcpConnection(runContext);
+        ClusterControllerSettings settings = GcpClientProxy.applyGrpc(ClusterControllerSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(region + DATAPROC_GOOGLEAPIS)
             .build();
 

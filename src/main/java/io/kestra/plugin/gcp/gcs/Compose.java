@@ -120,6 +120,7 @@ public class Compose extends AbstractGcs implements RunnableTask<Compose.Output>
             .type(io.kestra.plugin.gcp.gcs.List.class.getName())
             .projectId(this.projectId)
             .serviceAccount(this.serviceAccount)
+            .proxy(this.proxy)
             .scopes(this.scopes)
             .from(this.list.getFrom())
             .filter(Property.ofValue(ListInterface.Filter.FILES))
