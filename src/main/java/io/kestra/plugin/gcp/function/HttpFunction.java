@@ -3,12 +3,16 @@ package io.kestra.plugin.gcp.function;
 import java.net.URI;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.slf4j.Logger;
 
+import com.google.auth.oauth2.ExternalAccountCredentials;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.IdTokenCredentials;
 import com.google.auth.oauth2.IdTokenProvider;
+import com.google.auth.oauth2.ImpersonatedCredentials;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.http.HttpRequest;
@@ -95,9 +99,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
     @Override
     public Output run(RunContext runContext) throws Exception {
         IdTokenCredentials idTokenCredentials = IdTokenCredentials.newBuilder()
-            // Cast to IdTokenProvider, not ServiceAccountCredentials: ImpersonatedCredentials also
-            // implements it, so an impersonated run no longer throws ClassCastException here.
-            .setIdTokenProvider((IdTokenProvider) this.credentials(runContext).createScoped(runContext.render(this.scopes).asList(String.class)))
+            .setIdTokenProvider(idTokenProvider(this.credentials(runContext), runContext.render(this.scopes).asList(String.class)))
             .setTargetAudience(runContext.render(this.url).as(String.class).orElseThrow())
             .build();
         String token = idTokenCredentials.refreshAccessToken().getTokenValue();
@@ -158,6 +160,26 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
                     .build()
             )
             .build();
+    }
+
+
+    static IdTokenProvider idTokenProvider(GoogleCredentials credentials, List<String> scopes) {
+        GoogleCredentials scoped = credentials.createScoped(scopes);
+
+        if (scoped instanceof ExternalAccountCredentials externalAccount) {
+            String serviceAccount = externalAccount.getServiceAccountEmail();
+            if (serviceAccount == null) {
+                throw new IllegalArgumentException("Cannot mint an ID token from external account credentials that do not impersonate a service account.");
+            }
+            // An external account cannot mint ID tokens itself, only through the service account it impersonates.
+            return ImpersonatedCredentials.create(externalAccount, serviceAccount, null, scopes, 0);
+        }
+
+        if (scoped instanceof IdTokenProvider provider) {
+            return provider;
+        }
+
+        throw new IllegalArgumentException("Cannot mint an ID token from credentials of type '%s'.".formatted(credentials.getClass().getSimpleName()));
     }
 
     @Getter
