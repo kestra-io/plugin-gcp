@@ -11,7 +11,9 @@ import com.google.cloud.billing.v1.CloudBillingSettings;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -23,11 +25,10 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 public abstract class AbstractBilling extends AbstractTask {
 
-    protected CloudBillingClient cloudBillingClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var credentials = this.credentials(runContext);
-        var settingsBuilder = CloudBillingSettings.newBuilder();
-        if (credentials != null) {
-            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(credentials));
+    protected CloudBillingClient cloudBillingClient(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
+        var settingsBuilder = GcpClientProxy.applyGrpc(CloudBillingSettings.newBuilder(), conn);
+        if (conn.credentials() != null) {
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         if (this.projectId != null) {
             runContext.render(this.projectId).as(String.class).ifPresent(settingsBuilder::setQuotaProjectId);
@@ -35,11 +36,10 @@ public abstract class AbstractBilling extends AbstractTask {
         return CloudBillingClient.create(settingsBuilder.build());
     }
 
-    protected BudgetServiceClient budgetServiceClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var credentials = this.credentials(runContext);
-        var settingsBuilder = BudgetServiceSettings.newBuilder();
-        if (credentials != null) {
-            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(credentials));
+    protected BudgetServiceClient budgetServiceClient(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
+        var settingsBuilder = GcpClientProxy.applyGrpc(BudgetServiceSettings.newBuilder(), conn);
+        if (conn.credentials() != null) {
+            settingsBuilder.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         if (this.projectId != null) {
             runContext.render(this.projectId).as(String.class).ifPresent(settingsBuilder::setQuotaProjectId);

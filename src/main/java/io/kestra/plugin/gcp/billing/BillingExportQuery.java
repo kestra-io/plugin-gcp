@@ -280,6 +280,7 @@ public class BillingExportQuery extends AbstractBilling implements RunnableTask<
             .type(Query.class.getName())
             .projectId(this.getProjectId())
             .serviceAccount(this.getServiceAccount())
+            .proxy(this.getProxy())
             .impersonatedServiceAccount(this.getImpersonatedServiceAccount())
             .scopes(this.getScopes())
             .sql(Property.ofValue(generatedSql))

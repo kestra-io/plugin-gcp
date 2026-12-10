@@ -98,6 +98,25 @@ import reactor.core.publisher.Mono;
                       id : {{ row.id }}, name: {{ row.name }}
                       {% endfor %}
                 """
+        ),
+        @Example(
+            title = "Execute a query through an authenticated HTTP proxy",
+            full = true,
+            code = """
+                id: gcp_bq_query_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: query
+                    type: io.kestra.plugin.gcp.bigquery.Query
+                    fetchType: FETCH
+                    sql: SELECT 1 as id
+                    proxy:
+                      address: proxy.example.com
+                      port: 3128
+                      username: kestra
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     },
     metrics = {

@@ -11,7 +11,6 @@ import org.slf4j.Logger;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.rpc.ApiException;
-import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.aiplatform.v1.JobServiceClient;
 import com.google.cloud.aiplatform.v1.JobServiceSettings;
 import com.google.cloud.aiplatform.v1.JobState;
@@ -24,6 +23,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.utils.Await;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.services.LogTailService;
 import io.kestra.plugin.gcp.services.TimestampService;
 import io.kestra.plugin.gcp.shared.AbstractTask;
@@ -124,18 +124,18 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
     @Override
     public Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
-        GoogleCredentials credentials = this.credentials(runContext);
-        FixedCredentialsProvider fixedCredentialsProvider = FixedCredentialsProvider.create(credentials);
+        var conn = this.gcpConnection(runContext);
+        var fixedCredentialsProvider = FixedCredentialsProvider.create(conn.credentials());
         AtomicBoolean stopLog = new AtomicBoolean(false);
 
-        JobServiceSettings pipelineServiceSettings = JobServiceSettings.newBuilder()
+        var pipelineServiceSettings = GcpClientProxy.applyGrpc(JobServiceSettings.newBuilder(), conn)
             .setEndpoint(runContext.render(this.region).as(String.class).orElseThrow() + "-aiplatform.googleapis.com:443")
             .setCredentialsProvider(fixedCredentialsProvider)
             .build();
 
         String jobName = runContext.render(this.displayName).as(String.class).orElseThrow();
 
-        try (JobServiceClient client = JobServiceClient.create(pipelineServiceSettings)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = JobServiceClient.create(pipelineServiceSettings)) {
             com.google.cloud.aiplatform.v1.CustomJob.Builder builder = com.google.cloud.aiplatform.v1.CustomJob.newBuilder()
                 .setJobSpec(this.getSpec().to(runContext))
                 .setDisplayName(jobName);
@@ -171,7 +171,7 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
                 tailThread = LogTailService.tail(
                     logger,
                     runContext.render(this.projectId).as(String.class).orElse(null),
-                    credentials,
+                    conn,
                     "resource.labels.job_id=\"" + response.getName()
                         .substring(response.getName().lastIndexOf("/") + 1) + "\" AND " +
                         "resource.type=\"ml_job\"",

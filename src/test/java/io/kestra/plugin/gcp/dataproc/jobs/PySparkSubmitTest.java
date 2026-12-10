@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.dataproc.v1.Job;
 import com.google.cloud.dataproc.v1.JobControllerClient;
 import com.google.cloud.dataproc.v1.JobControllerSettings;
@@ -19,6 +20,7 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import jakarta.inject.Inject;
 
@@ -37,13 +39,18 @@ class PySparkSubmitTest {
     @Inject
     private RunContextFactory runContextFactory;
 
+    private static GcpConnection connection() {
+        return new GcpConnection(mock(GoogleCredentials.class), Property.ofValue("my-project"));
+    }
+
     @Test
     void shouldSubmitPySparkJobAndPollToDone() throws Exception {
         var client = mock(JobControllerClient.class);
         var submittedJobCapture = new AtomicReference<Job>();
 
         when(client.submitJob(eq("my-project"), eq("us-central1"), any(Job.class)))
-            .thenAnswer(invocation -> {
+            .thenAnswer(invocation ->
+            {
                 submittedJobCapture.set(invocation.getArgument(2));
                 return Job.newBuilder()
                     .setReference(JobReference.newBuilder().setJobId("pyspark-job-1").build())
@@ -79,7 +86,8 @@ class PySparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         doReturn(client).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(

@@ -27,7 +27,7 @@ import static org.hamcrest.Matchers.notNullValue;
  */
 @KestraTest
 class ConnectionPropertyGroupsTest {
-    private static final List<String> CONNECTION_PROPERTIES = List.of("projectId", "serviceAccount", "impersonatedServiceAccount", "scopes");
+    private static final List<String> CONNECTION_PROPERTIES = List.of("projectId", "serviceAccount", "impersonatedServiceAccount", "scopes", "proxy");
 
     @Inject
     private JsonSchemaGenerator jsonSchemaGenerator;
@@ -46,7 +46,8 @@ class ConnectionPropertyGroupsTest {
             Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.monitoring.Trigger.class),
             Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.pubsub.Trigger.class),
             Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.pubsub.RealtimeTrigger.class),
-            Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.spanner.Trigger.class)
+            Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.spanner.Trigger.class),
+            Arguments.of(AbstractTrigger.class, io.kestra.plugin.gcp.billing.BudgetAlertTrigger.class)
         );
     }
 
@@ -61,6 +62,7 @@ class ConnectionPropertyGroupsTest {
             .filter(properties::containsKey)
             .forEach(name -> assertThat(cls.getSimpleName() + "." + name, properties.get(name).get("$group"), is("connection")));
 
+        assertThat(cls.getSimpleName() + ".proxy", properties.get("proxy"), notNullValue());
         assertThat(properties.get("serviceAccount"), notNullValue());
         assertThat(cls.getSimpleName() + ".serviceAccount", properties.get("serviceAccount").get("$secret"), is(true));
     }

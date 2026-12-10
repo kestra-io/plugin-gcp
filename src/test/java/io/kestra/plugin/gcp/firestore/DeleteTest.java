@@ -49,7 +49,7 @@ class DeleteTest extends AbstractFlociGcpTest {
             FLOCI_GCP.getEmulatorHost()
         );
 
-        try (var firestore = delete.connection(runContext)) {
+        try (var firestore = delete.connection(runContext, delete.gcpConnection(runContext))) {
             var document = firestore.collection(collection).document(documentId);
 
             try {

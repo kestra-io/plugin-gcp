@@ -51,7 +51,8 @@ class InvokeWorkflowTest {
 
         InvokeWorkflow task = spy(testUtils.defaultInvokeWorkflowTask("repo", "config", true));
 
-        doReturn(client).when(task).createClient(any());
+        doReturn(testUtils.connection()).when(task).gcpConnection(any());
+        doReturn(client).when(task).createClient(any(), any());
 
         RunContext runContext = testUtils.runContext(task);
         InvokeWorkflow.Output output = task.run(runContext);
@@ -72,7 +73,8 @@ class InvokeWorkflowTest {
 
         InvokeWorkflow task = spy(testUtils.defaultInvokeWorkflowTask("repo", "config", false));
 
-        doReturn(client).when(task).createClient(any());
+        doReturn(testUtils.connection()).when(task).gcpConnection(any());
+        doReturn(client).when(task).createClient(any(), any());
 
         RunContext runContext = testUtils.runContext(task);
         InvokeWorkflow.Output output = task.run(runContext);
@@ -89,9 +91,11 @@ class InvokeWorkflowTest {
             .build();
 
         InvokeWorkflow task = spy(testUtils.defaultInvokeWorkflowTask("repo", "config", true));
-        doReturn(client).when(task).createClient(any());
+        doReturn(testUtils.connection()).when(task).gcpConnection(any());
+        doReturn(client).when(task).createClient(any(), any());
 
-        when(client.createWorkflowInvocation(any())).thenAnswer(inv -> {
+        when(client.createWorkflowInvocation(any())).thenAnswer(inv ->
+        {
             task.kill();
             return running;
         });

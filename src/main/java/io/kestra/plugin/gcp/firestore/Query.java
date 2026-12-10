@@ -26,6 +26,7 @@ import io.kestra.core.models.tasks.common.FetchOutput;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
@@ -130,24 +131,32 @@ public class Query extends AbstractFirestore implements RunnableTask<FetchOutput
 
     @Override
     public FetchOutput run(RunContext runContext) throws Exception {
-        try (var firestore = this.connection(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var firestore = this.connection(runContext, conn)) {
             var collectionRef = this.collection(runContext, firestore);
 
             var query = getQuery(runContext, collectionRef, this.filters);
 
             if (this.orderBy != null) {
                 query = query.orderBy(
-                    runContext.render(this.orderBy).as(String.class).orElseThrow(() -> new IllegalArgumentException("Property 'orderBy' rendered to an empty value; check the expression or remove the property")),
+                    runContext.render(this.orderBy).as(String.class)
+                        .orElseThrow(() -> new IllegalArgumentException("Property 'orderBy' rendered to an empty value; check the expression or remove the property")),
                     runContext.render(this.orderDirection).as(Direction.class).orElse(Direction.ASCENDING)
                 );
             }
 
             if (this.offset != null) {
-                query = query.offset(runContext.render(this.offset).as(Integer.class).orElseThrow(() -> new IllegalArgumentException("Property 'offset' rendered to an empty value; check the expression or remove the property")));
+                query = query.offset(
+                    runContext.render(this.offset).as(Integer.class)
+                        .orElseThrow(() -> new IllegalArgumentException("Property 'offset' rendered to an empty value; check the expression or remove the property"))
+                );
             }
 
             if (this.limit != null) {
-                query = query.limit(runContext.render(this.limit).as(Integer.class).orElseThrow(() -> new IllegalArgumentException("Property 'limit' rendered to an empty value; check the expression or remove the property")));
+                query = query.limit(
+                    runContext.render(this.limit).as(Integer.class)
+                        .orElseThrow(() -> new IllegalArgumentException("Property 'limit' rendered to an empty value; check the expression or remove the property"))
+                );
             }
 
             var queryDocumentSnapshots = query.get().get().getDocuments();

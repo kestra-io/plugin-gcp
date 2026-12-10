@@ -23,7 +23,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.utils.Await;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -183,8 +185,9 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
 
         this.buildJob(jobBuilder, runContext);
 
-        var settings = this.jobControllerSettings(runContext, rRegion);
-        try (var client = this.jobControllerClient(settings)) {
+        var conn = this.gcpConnection(runContext);
+        var settings = this.jobControllerSettings(rRegion, conn);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.jobControllerClient(settings)) {
             if (isKilled.get()) {
                 throw new InterruptedException("Task was killed before submitting the Dataproc job.");
             }
@@ -193,7 +196,7 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
             var submittedJobId = submittedJob.getReference().getJobId();
             logger.info("Submitted Dataproc job '{}' to cluster '{}' in region '{}'", submittedJobId, rClusterName, rRegion);
 
-            killable.set(() -> safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId, "on task kill"));
+            killable.set(() -> safelyCancelJob(runContext, conn, settings, rProjectId, rRegion, submittedJobId, "on task kill"));
 
             if (isKilled.get()) {
                 killable.get().run();
@@ -203,7 +206,8 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
             Job finalJob;
             try {
                 finalJob = Await.until(
-                    () -> {
+                    () ->
+                    {
                         if (isKilled.get()) {
                             throw new RuntimeException("Task was killed");
                         }
@@ -218,7 +222,7 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
                     rMaxDuration
                 );
             } catch (TimeoutException e) {
-                var cancelled = safelyCancelJob(runContext, settings, rProjectId, rRegion, submittedJobId, "after maxDuration timeout");
+                var cancelled = safelyCancelJob(runContext, conn, settings, rProjectId, rRegion, submittedJobId, "after maxDuration timeout");
                 var cancelNote = cancelled
                     ? ". The job was cancelled; check the Google Cloud Dataproc console or increase 'maxDuration'."
                     : " and could not be cancelled; cancel job '" + submittedJobId + "' in the Google Cloud Dataproc console.";
@@ -254,9 +258,9 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
         }
     }
 
-    JobControllerSettings jobControllerSettings(RunContext runContext, String rRegion) throws IllegalVariableEvaluationException, IOException {
-        return JobControllerSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+    JobControllerSettings jobControllerSettings(String rRegion, GcpConnection conn) throws IOException {
+        return GcpClientProxy.applyGrpc(JobControllerSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(rRegion + "-dataproc.googleapis.com:443")
             .build();
     }
@@ -265,15 +269,15 @@ public abstract class AbstractJob extends AbstractTask implements RunnableTask<A
         return JobControllerClient.create(settings);
     }
 
-    void cancelJobOnKill(JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId) throws IOException {
-        try (var cancelClient = this.jobControllerClient(settings)) {
+    void cancelJobOnKill(GcpConnection conn, JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId) throws IOException {
+        try (var scope = GcpClientProxy.scope(conn); var cancelClient = this.jobControllerClient(settings)) {
             cancelClient.cancelJob(rProjectId, rRegion, submittedJobId);
         }
     }
 
-    private boolean safelyCancelJob(RunContext runContext, JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId, String reason) {
+    private boolean safelyCancelJob(RunContext runContext, GcpConnection conn, JobControllerSettings settings, String rProjectId, String rRegion, String submittedJobId, String reason) {
         try {
-            cancelJobOnKill(settings, rProjectId, rRegion, submittedJobId);
+            cancelJobOnKill(conn, settings, rProjectId, rRegion, submittedJobId);
             runContext.logger().info("Dataproc job '{}' cancelled {}.", submittedJobId, reason);
             return true;
         } catch (Exception e) {

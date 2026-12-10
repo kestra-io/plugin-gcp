@@ -10,6 +10,7 @@ import java.util.*;
 
 import com.google.cloud.spanner.*;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -19,6 +20,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -62,6 +64,12 @@ import lombok.experimental.SuperBuilder;
 )
 public class Trigger extends AbstractTrigger
     implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, SpannerConnectionInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
 
     private static final int HEARTBEAT_MILLISECONDS = 10000;
 
@@ -145,7 +153,8 @@ public class Trigger extends AbstractTrigger
         var changeCount = 0L;
 
         try (var outputStream = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
-            try (var spanner = SpannerService.spannerClient(runContext, this)) {
+            var conn = SpannerService.connection(runContext, this);
+            try (var scope = GcpClientProxy.scope(conn); var spanner = SpannerService.spannerClient(runContext, this, conn)) {
                 var dbClient = spanner.getDatabaseClient(SpannerService.databaseId(runContext, this));
 
                 List<String> partitionTokens = executeWithRetry(

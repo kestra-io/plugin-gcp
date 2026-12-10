@@ -7,7 +7,6 @@ import java.util.Map;
 
 import com.google.api.Metric;
 import com.google.api.MonitoredResource;
-import com.google.cloud.monitoring.v3.MetricServiceClient;
 import com.google.monitoring.v3.*;
 import com.google.protobuf.Timestamp;
 
@@ -22,6 +21,7 @@ import lombok.experimental.SuperBuilder;
 
 import static io.kestra.core.utils.Rethrow.throwFunction;
 import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 @SuperBuilder
 @ToString
@@ -75,7 +75,8 @@ public class Push extends AbstractMonitoringTask implements RunnableTask<Push.Ou
         var rWindow = runContext.render(this.window).as(Duration.class).orElse(Duration.ofMinutes(1));
         var rMetrics = runContext.render(this.metrics).asList(MetricValue.class);
 
-        try (MetricServiceClient client = this.connection(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.connection(conn)) {
             var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
 
             var timeSeriesList = rMetrics.stream()

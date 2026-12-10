@@ -10,8 +10,8 @@ import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.google.cloud.storage.BlobId;
-import com.google.cloud.storage.Storage;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -19,6 +19,7 @@ import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.gcs.models.Blob;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
@@ -95,6 +96,12 @@ import static io.kestra.core.models.triggers.StatefulTriggerService.*;
     }
 )
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, GcpInterface, ListInterface, ActionInterface, StatefulTriggerInterface {
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
+
     @Builder.Default
     private final Duration interval = Duration.ofSeconds(60);
 
@@ -169,6 +176,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .type(List.class.getName())
             .projectId(projectId)
             .serviceAccount(serviceAccount)
+            .proxy(proxy)
             .scopes(scopes)
             .from(from)
             .filter(Property.ofValue(Filter.FILES))
@@ -176,7 +184,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .regExp(regExp)
             .build();
 
-        try (Storage connection = listTask.connection(runContext)) {
+        var conn = listTask.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, listTask.getProjectId())) {
             var rFrom = AbstractGcs.encode(runContext, runContext.render(from).as(String.class).orElse(null));
             var rRegExp = runContext.render(regExp).as(String.class).orElse(null);
             var rMaxFiles = runContext.render(maxFiles).as(Integer.class).orElse(25);
@@ -253,13 +262,15 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 File downloaded = Download.download(runContext, connection, BlobId.of(blob.getBucket(), blob.getName()), false);
                 URI kestraUri = runContext.storage().putFile(downloaded);
 
-                toFire.add(TriggeredBlob.builder()
-                    .blob(blob.withUri(kestraUri))
-                    .changeType(candidate.changeType())
-                    .build());
+                toFire.add(
+                    TriggeredBlob.builder()
+                        .blob(blob.withUri(kestraUri))
+                        .changeType(candidate.changeType())
+                        .build()
+                );
             }
 
-            Downloads.performAction(actionBlobs, rAction, moveDirectory, from, runContext, projectId, serviceAccount, scopes);
+            Downloads.performAction(actionBlobs, rAction, moveDirectory, from, runContext, connection);
 
             writeState(runContext, rStateKey, state, rStateTtl);
 
@@ -268,7 +279,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
     }
 
-    private record Candidate(Blob blob, ChangeType changeType) {}
+    private record Candidate(Blob blob, ChangeType changeType) {
+    }
 
     public enum ChangeType {
         CREATE,

@@ -11,6 +11,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -63,7 +64,8 @@ public class BatchDml extends AbstractSpanner implements RunnableTask<BatchDml.O
         var affectedRows = new ArrayList<Long>();
         long totalAffectedRows = 0;
 
-        try (var spanner = this.spannerClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var spanner = this.spannerClient(runContext, conn)) {
             var dbClient = spanner.getDatabaseClient(this.databaseId(runContext));
             var results = dbClient.readWriteTransaction().run(transaction -> {
                 var statementList = rStatements.stream()

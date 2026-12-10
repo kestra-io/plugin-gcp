@@ -2,6 +2,7 @@ package io.kestra.plugin.gcp.rcs;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 
@@ -16,7 +17,9 @@ import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -45,8 +48,8 @@ public abstract class AbstractRcs extends AbstractTask {
     @JsonIgnore
     protected String baseUrl = "https://rcsbusinessmessaging.googleapis.com";
 
-    protected String getAccessToken(RunContext runContext) throws Exception {
-        return this.credentials(runContext)
+    protected String getAccessToken(GcpConnection conn) throws Exception {
+        return conn.credentials()
             .refreshAccessToken()
             .getTokenValue();
     }
@@ -56,26 +59,34 @@ public abstract class AbstractRcs extends AbstractTask {
         return Property.ofValue(Collections.singletonList("https://www.googleapis.com/auth/rcsbusinessmessaging"));
     }
 
-    protected HttpResponse<String> executeRequest(RunContext runContext, String endpointPath, String httpMethod, HttpRequest.RequestBody requestBody) throws Exception {
-        var token = getAccessToken(runContext);
-        var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
-
-        var renderedPath = runContext.render(endpointPath);
-        var separator = renderedPath.contains("?") ? "&" : "?";
-        var targetUrl = this.baseUrl + renderedPath + separator + "agentId=" + java.net.URLEncoder.encode(rAgentId, StandardCharsets.UTF_8);
-
-        try (
-            var client = new HttpClient(
-                runContext,
-                HttpConfiguration.builder()
-                    .timeout(
-                        TimeoutConfiguration.builder()
-                            .readIdleTimeout(Property.ofValue(java.time.Duration.ofSeconds(60)))
-                            .build()
-                    )
+    protected HttpConfiguration httpConfiguration(GcpConnection conn) {
+        return HttpConfiguration.builder()
+            .timeout(
+                TimeoutConfiguration.builder()
+                    .readIdleTimeout(Property.ofValue(Duration.ofSeconds(60)))
                     .build()
             )
+            .proxy(GcpClientProxy.proxyConfiguration(conn))
+            .build();
+    }
+
+    protected HttpResponse<String> executeRequest(RunContext runContext, String endpointPath, String httpMethod, HttpRequest.RequestBody requestBody) throws Exception {
+        var conn = this.gcpConnection(runContext);
+
+        try (
+            var scope = GcpClientProxy.scope(conn);
+            var client = new HttpClient(
+                runContext,
+                this.httpConfiguration(conn)
+            )
         ) {
+            var token = getAccessToken(conn);
+            var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
+
+            var renderedPath = runContext.render(endpointPath);
+            var separator = renderedPath.contains("?") ? "&" : "?";
+            var targetUrl = this.baseUrl + renderedPath + separator + "agentId=" + java.net.URLEncoder.encode(rAgentId, StandardCharsets.UTF_8);
+
             var requestBuilder = HttpRequest.builder()
                 .uri(new URI(targetUrl))
                 .method(httpMethod)

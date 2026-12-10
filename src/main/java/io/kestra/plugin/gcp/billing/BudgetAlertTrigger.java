@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.type.TypeReference;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -23,6 +24,7 @@ import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVMetadata;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.billing.models.BudgetAlert;
 import io.kestra.plugin.gcp.pubsub.Consume;
 import io.kestra.plugin.gcp.pubsub.PubSubConnectionInterface;
@@ -76,6 +78,12 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class BudgetAlertTrigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<BudgetAlertTrigger.Output>, PubSubConnectionInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
 
     @Schema(title = "The GCP project ID")
     @PluginProperty(group = "connection")
@@ -240,6 +248,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
             .maxRecords(this.getMaxRecords())
             .maxDuration(this.getMaxDuration())
             .serdeType(Property.ofValue(SerdeType.STRING))
+            .proxy(this.proxy)
             .build();
 
         this.trackTask(consume);

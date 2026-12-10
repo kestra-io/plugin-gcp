@@ -14,6 +14,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.tasks.Output;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -70,12 +71,13 @@ public class Delete extends AbstractTask implements RunnableTask<Delete.Output> 
         String region = runContext.render(this.region);
         String clusterName = runContext.render(this.clusterName);
 
-        ClusterControllerSettings settings = ClusterControllerSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+        var conn = this.gcpConnection(runContext);
+        var settings = GcpClientProxy.applyGrpc(ClusterControllerSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setEndpoint(region + DATAPROC_GOOGLEAPIS)
             .build();
 
-        try (ClusterControllerClient client = ClusterControllerClient.create(settings)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = ClusterControllerClient.create(settings)) {
             DeleteClusterRequest request = DeleteClusterRequest.newBuilder()
                 .setProjectId(runContext.render(this.projectId).as(String.class).orElse(null))
                 .setRegion(region)

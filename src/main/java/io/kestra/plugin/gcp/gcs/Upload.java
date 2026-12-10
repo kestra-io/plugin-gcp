@@ -72,6 +72,29 @@ import lombok.experimental.SuperBuilder;
                     from: "{{ outputs.data.uri }}"
                     to: gs://kestra-demo/data.csv
                 """
+        ),
+        @Example(
+            full = true,
+            title = "Upload a file through an authenticated HTTP proxy",
+            code = """
+                id: gcs_upload_through_proxy
+                namespace: company.team
+
+                inputs:
+                  - id: file
+                    type: FILE
+
+                tasks:
+                  - id: upload
+                    type: io.kestra.plugin.gcp.gcs.Upload
+                    from: "{{ inputs.file }}"
+                    to: "gs://my_bucket/dir/file.csv"
+                    proxy:
+                      address: proxy.example.com
+                      port: 3128
+                      username: kestra
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     },
     metrics = {
