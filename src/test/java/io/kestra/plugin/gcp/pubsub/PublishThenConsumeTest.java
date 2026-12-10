@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -241,6 +242,102 @@ class PublishThenConsumeTest extends AbstractFlociGcpTest {
             assertThat(messageData(messageWithAttributes.getFirst().getData()), is(emptyString()));
 
             resources.assertSubscriptionAcknowledged(subscription);
+        }
+    }
+
+    @Test
+    void consumeStopsAtMaxRecordsWithBacklog() throws Exception {
+        try (
+            var connections = PubSubTestConnections.open(FLOCI_GCP.getEmulatorHost());
+            var resources = PubSubTestUtils.forFloci(project, connections)
+        ) {
+            var topic = resources.createTopic();
+            var subscription = resources.createSubscription(topic);
+
+            var publish = Publish.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .from(
+                    List.of(
+                        Message.builder().data("1").build(),
+                        Message.builder().data("2").build(),
+                        Message.builder().data("3").build(),
+                        Message.builder().data("4").build(),
+                        Message.builder().data("5").build()
+                    )
+                )
+                .build();
+            assertThat(publish.run(runContextFactory.of()).getMessagesCount(), is(5));
+
+            var consume = Consume.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .subscription(Property.ofValue(subscription))
+                .maxRecords(Property.ofValue(1))
+                .build();
+            var output = consume.run(runContextFactory.of());
+            resources.registerCleanup(() -> storageInterface.delete(TenantService.MAIN_TENANT, null, output.getUri()));
+            // Floci doesn't redeliver nacked messages, so that part is covered by ConsumeReceiverTest
+            assertThat(output.getCount(), is(1));
+        }
+    }
+
+    @Test
+    void shouldRejectMaxRecordsBelowOne() {
+        var consume = Consume.builder()
+            .projectId(Property.ofValue(project))
+            .topic(Property.ofValue("topic"))
+            .subscription(Property.ofValue("subscription"))
+            .maxRecords(Property.ofValue(0))
+            .build();
+
+        var failure = assertThrows(IllegalArgumentException.class, () -> consume.run(runContextFactory.of()));
+        assertThat(failure.getMessage(), is("'maxRecords' must be 1 or more"));
+    }
+
+    // Floci doesn't redeliver nacked messages, so the redelivery is only checked against real Pub/Sub.
+    @Test
+    @EnabledIfEnvironmentVariable(
+        named = "GOOGLE_APPLICATION_CREDENTIALS",
+        matches = ".+",
+        disabledReason = "Floci doesn't redeliver nacked messages."
+    )
+    void redeliversMessagesPastMaxRecords() throws Exception {
+        try (var resources = PubSubTestUtils.withDefaultCredentials(project)) {
+            var topic = resources.createTopic();
+            var subscription = resources.createSubscription(topic);
+
+            var publish = Publish.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .from(
+                    List.of(
+                        Message.builder().data("1").build(),
+                        Message.builder().data("2").build(),
+                        Message.builder().data("3").build(),
+                        Message.builder().data("4").build(),
+                        Message.builder().data("5").build()
+                    )
+                )
+                .build();
+            assertThat(publish.run(runContextFactory.of()).getMessagesCount(), is(5));
+
+            var firstConsume = Consume.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .subscription(Property.ofValue(subscription))
+                .maxRecords(Property.ofValue(1))
+                .build();
+            assertThat(firstConsume.run(runContextFactory.of()).getCount(), is(1));
+
+            var secondConsume = Consume.builder()
+                .projectId(Property.ofValue(project))
+                .topic(Property.ofValue(topic))
+                .subscription(Property.ofValue(subscription))
+                .maxRecords(Property.ofValue(4))
+                .maxDuration(Property.ofValue(Duration.ofSeconds(60)))
+                .build();
+            assertThat(secondConsume.run(runContextFactory.of()).getCount(), is(4));
         }
     }
 

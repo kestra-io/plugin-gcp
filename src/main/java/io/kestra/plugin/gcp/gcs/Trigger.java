@@ -6,9 +6,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.cloud.storage.BlobId;
 
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
@@ -19,12 +19,12 @@ import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.*;
-import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.gcs.models.Blob;
 import io.kestra.plugin.gcp.shared.GcpInterface;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Min;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
@@ -96,8 +96,6 @@ import static io.kestra.core.models.triggers.StatefulTriggerService.*;
     }
 )
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Trigger.Output>, GcpInterface, ListInterface, ActionInterface, StatefulTriggerInterface {
-    private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
-
     @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
     @PluginProperty(group = "connection")
     @ToString.Exclude
@@ -162,12 +160,12 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
     @Schema(
         title = "Max files",
         description = """
-            The maximum number of files to retrieve at once
+            The maximum number of files to process per evaluation. The remaining new or updated files are processed on later evaluations. Defaults to 25, minimum 1.
             """
     )
     @Builder.Default
     @PluginProperty(group = "execution")
-    private Property<Integer> maxFiles = Property.ofValue(25);
+    private Property<@Min(1) Integer> maxFiles = Property.ofValue(25);
 
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
@@ -184,13 +182,19 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .filter(Property.ofValue(Filter.FILES))
             .listingType(listingType)
             .regExp(regExp)
-            .maxFiles(maxFiles)
             .build();
 
         var conn = listTask.gcpConnection(runContext);
         try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, listTask.getProjectId())) {
-            var blobs = listTask.run(runContext, connection).getBlobs();
-            if (blobs.isEmpty()) {
+            var rFrom = AbstractGcs.encode(runContext, runContext.render(from).as(String.class).orElse(null));
+            var rRegExp = runContext.render(regExp).as(String.class).orElse(null);
+            var rMaxFiles = runContext.render(maxFiles).as(Integer.class).orElse(25);
+
+            // No limit on the listing: maxFiles applies to the files that fire, after comparing them with the state.
+            var blobs = StreamSupport.stream(listTask.iterator(connection, rFrom, runContext), false)
+                .filter(blob -> listTask.filter(blob, rRegExp, Filter.FILES))
+                .iterator();
+            if (!blobs.hasNext()) {
                 return Optional.empty();
             }
 
@@ -203,24 +207,45 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             var actionBlobs = new ArrayList<Blob>();
             var toFireCandidates = new ArrayList<Candidate>();
 
-            for (var blob : blobs) {
-                var uri = "gs://" + blob.getBucket() + "/" + blob.getName();
-                var meta = connection.get(BlobId.of(blob.getBucket(), blob.getName()));
-                var version = String
-                    .format("generation:%d_metageneration:%d", Objects.requireNonNullElse(meta.getGeneration(), 0L), Objects.requireNonNullElse(meta.getMetageneration(), 0L));
+            var skipped = 0;
 
-                Instant modifiedAt = Optional.ofNullable(meta.getUpdateTimeOffsetDateTime())
+            while (blobs.hasNext()) {
+                var blob = blobs.next();
+                var uri = "gs://" + blob.getBucket() + "/" + blob.getName();
+                var version = String
+                    .format("generation:%d_metageneration:%d", Objects.requireNonNullElse(blob.getGeneration(), 0L), Objects.requireNonNullElse(blob.getMetageneration(), 0L));
+
+                var modifiedAt = Optional.ofNullable(blob.getUpdateTimeOffsetDateTime())
                     .map(OffsetDateTime::toInstant)
                     .orElse(Instant.now());
 
                 var candidate = StatefulTriggerService.Entry.candidate(uri, version, modifiedAt);
+                var previous = state.get(uri);
                 var update = computeAndUpdateState(state, candidate, rOn);
 
                 if (update.fire()) {
+                    if (toFireCandidates.size() >= rMaxFiles) {
+                        // Over the limit: restore the previous state so the file fires on a later evaluation.
+                        if (previous == null) {
+                            state.remove(uri);
+                        } else {
+                            state.put(uri, previous);
+                        }
+                        skipped++;
+                        continue;
+                    }
+
                     var changeType = update.isNew() ? ChangeType.CREATE : ChangeType.UPDATE;
-                    actionBlobs.add(blob);
-                    toFireCandidates.add(new Candidate(blob, changeType));
+                    var output = Blob.of(blob);
+                    actionBlobs.add(output);
+                    toFireCandidates.add(new Candidate(output, changeType));
                 }
+            }
+
+            if (skipped > 0) {
+                runContext.logger().warn(
+                    "{} files exceeded the maxFiles limit ({}); they will be processed on a later evaluation.", skipped, rMaxFiles
+                );
             }
 
             if (toFireCandidates.isEmpty()) {
@@ -237,10 +262,12 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
                 File downloaded = Download.download(runContext, connection, BlobId.of(blob.getBucket(), blob.getName()), false);
                 URI kestraUri = runContext.storage().putFile(downloaded);
 
-                toFire.add(TriggeredBlob.builder()
-                    .blob(blob.withUri(kestraUri))
-                    .changeType(candidate.changeType())
-                    .build());
+                toFire.add(
+                    TriggeredBlob.builder()
+                        .blob(blob.withUri(kestraUri))
+                        .changeType(candidate.changeType())
+                        .build()
+                );
             }
 
             Downloads.performAction(actionBlobs, rAction, moveDirectory, from, runContext, connection);
@@ -252,7 +279,8 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
         }
     }
 
-    private record Candidate(Blob blob, ChangeType changeType) {}
+    private record Candidate(Blob blob, ChangeType changeType) {
+    }
 
     public enum ChangeType {
         CREATE,
