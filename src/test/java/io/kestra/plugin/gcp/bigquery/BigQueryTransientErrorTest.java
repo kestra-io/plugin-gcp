@@ -14,6 +14,7 @@ import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.BigQueryError;
 import com.google.cloud.bigquery.Job;
 import com.google.cloud.bigquery.JobId;
+import com.google.cloud.bigquery.JobInfo;
 import com.google.cloud.bigquery.JobStatistics;
 import com.google.cloud.bigquery.JobStatus;
 import com.google.cloud.bigquery.QueryJobConfiguration;
@@ -150,6 +151,41 @@ class BigQueryTransientErrorTest {
     }
 
     @Test
+    void shouldAdoptTheOriginalJobWhenCreateFailsWithABackendError() throws Exception {
+        var task = task();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of());
+
+        var jobInfo = JobInfo.newBuilder(QueryJobConfiguration.of("SELECT 1"))
+            .setJobId(JobId.of("project", "job_backend_error"))
+            .build();
+
+        var existing = Mockito.mock(Job.class);
+        Mockito.when(existing.getJobId()).thenReturn(jobInfo.getJobId());
+        Mockito.when(existing.getStatistics()).thenReturn(Mockito.mock(JobStatistics.QueryStatistics.class));
+        var finished = terminalJob("job_backend_error", null);
+
+        var connection = Mockito.mock(BigQuery.class);
+        Mockito.when(connection.create(jobInfo))
+            .thenThrow(
+                new com.google.cloud.bigquery.BigQueryException(
+                    500, "Retrying may solve the problem.", new BigQueryError("backendError", null, "Retrying may solve the problem.")
+                )
+            )
+            .thenReturn(existing);
+        Mockito.when(connection.getJob(jobInfo.getJobId())).thenReturn(finished);
+
+        var job = task.waitForJob(
+            runContext.logger(),
+            () -> BigQueryService.createOrAdoptJob(connection, jobInfo, runContext.logger()),
+            runContext,
+            connection
+        );
+
+        assertThat(job.getJobId().getJob(), is("job_backend_error"));
+        Mockito.verify(connection, Mockito.times(2)).create(jobInfo);
+    }
+
+    @Test
     void shouldNameTheJobAndStopRetryingWhenThePollIsInterrupted() throws Exception {
         var task = task();
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of());
@@ -201,7 +237,8 @@ class BigQueryTransientErrorTest {
     @Test
     void shouldNameTheJobAndRestoreInterruptWhenQueryResultsFetchIsInterrupted() throws Exception {
         var job = terminalJob("job_fetch_interrupted", "US", null);
-        Mockito.when(job.getQueryResults()).thenAnswer(invocation -> {
+        Mockito.when(job.getQueryResults()).thenAnswer(invocation ->
+        {
             throw new com.google.cloud.bigquery.BigQueryException(0, "java.lang.InterruptedException", new InterruptedException());
         });
 
@@ -221,7 +258,9 @@ class BigQueryTransientErrorTest {
         assertThat(failure.getErrors().getFirst().getReason(), is("interrupted"));
         assertThat(failure.getErrors().getFirst().getMessage(), containsString("'job_fetch_interrupted'"));
         assertThat(failure.getErrors().getFirst().getMessage(), containsString("The job completed successfully on BigQuery, but retrieving its results was interrupted"));
-        assertThat(failure.getErrors().getFirst().getMessage(), containsString("The statement has already run: read the results of job 'job_fetch_interrupted' instead of re-running the task"));
+        assertThat(
+            failure.getErrors().getFirst().getMessage(), containsString("The statement has already run: read the results of job 'job_fetch_interrupted' instead of re-running the task")
+        );
         assertThat(Thread.currentThread().isInterrupted(), is(true));
         Mockito.verify(job, Mockito.times(1)).getQueryResults();
     }
@@ -229,7 +268,8 @@ class BigQueryTransientErrorTest {
     @Test
     void shouldReportTaskWasKilledWhileReadingResultsWhenKilledDuringFetch() throws Exception {
         var job = terminalJob("job_fetch_killed", "US", null);
-        Mockito.when(job.getQueryResults()).thenAnswer(invocation -> {
+        Mockito.when(job.getQueryResults()).thenAnswer(invocation ->
+        {
             throw new com.google.cloud.bigquery.BigQueryException(0, "java.lang.InterruptedException", new InterruptedException());
         });
 
@@ -258,7 +298,8 @@ class BigQueryTransientErrorTest {
         var job = terminalJob("job_iterate_interrupted", "US", null);
         var tableResult = Mockito.mock(TableResult.class);
         Mockito.when(tableResult.getTotalRows()).thenReturn(1L);
-        Mockito.when(tableResult.iterateAll()).thenAnswer(invocation -> {
+        Mockito.when(tableResult.iterateAll()).thenAnswer(invocation ->
+        {
             throw new RuntimeException("Page iteration interrupted", new InterruptedException());
         });
         Mockito.when(job.getQueryResults()).thenReturn(tableResult);
@@ -275,7 +316,9 @@ class BigQueryTransientErrorTest {
         assertThat(failure.getErrors().getFirst().getReason(), is("interrupted"));
         assertThat(failure.getErrors().getFirst().getMessage(), containsString("'job_iterate_interrupted'"));
         assertThat(failure.getErrors().getFirst().getMessage(), containsString("The job completed successfully on BigQuery, but retrieving its results was interrupted"));
-        assertThat(failure.getErrors().getFirst().getMessage(), containsString("The statement has already run: read the results of job 'job_iterate_interrupted' instead of re-running the task"));
+        assertThat(
+            failure.getErrors().getFirst().getMessage(), containsString("The statement has already run: read the results of job 'job_iterate_interrupted' instead of re-running the task")
+        );
         assertThat(Thread.currentThread().isInterrupted(), is(true));
     }
 
@@ -291,21 +334,23 @@ class BigQueryTransientErrorTest {
         var connection = Mockito.mock(BigQuery.class);
         Mockito.when(connection.getJob(job.getJobId())).thenReturn(job);
 
-        var queryTask = Mockito.spy(Query.builder()
-            .id(IdUtils.create())
-            .type(Query.class.getName())
-            .sql(Property.ofValue("SELECT 1"))
-            .fetch(true)
-            .retryAuto(
-                Exponential.builder()
-                    .type("exponential")
-                    .interval(Duration.ofMillis(10))
-                    .maxInterval(Duration.ofMillis(50))
-                    .maxDuration(Duration.ofSeconds(5))
-                    .maxAttempts(3)
-                    .build()
-            )
-            .build());
+        var queryTask = Mockito.spy(
+            Query.builder()
+                .id(IdUtils.create())
+                .type(Query.class.getName())
+                .sql(Property.ofValue("SELECT 1"))
+                .fetch(true)
+                .retryAuto(
+                    Exponential.builder()
+                        .type("exponential")
+                        .interval(Duration.ofMillis(10))
+                        .maxInterval(Duration.ofMillis(50))
+                        .maxDuration(Duration.ofSeconds(5))
+                        .maxAttempts(3)
+                        .build()
+                )
+                .build()
+        );
 
         Mockito.doReturn(connection).when(queryTask).connection(Mockito.any());
         Mockito.doReturn(job).when(queryTask).waitForJob(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
@@ -452,8 +497,8 @@ class BigQueryTransientErrorTest {
         var failed = terminalJob("job_transient_null", new BigQueryError("invalidQuery", null, "Syntax error"));
 
         var connection = Mockito.mock(BigQuery.class);
-        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation ->
-            polled.incrementAndGet() == 1 ? null : failed
+        Mockito.when(connection.getJob(jobId)).thenAnswer(
+            invocation -> polled.incrementAndGet() == 1 ? null : failed
         );
 
         var failure = failureOf(task, runContext, () -> job, connection);
@@ -489,18 +534,19 @@ class BigQueryTransientErrorTest {
         Mockito.when(stillRunning.getJobId()).thenReturn(jobId);
         Mockito.when(stillRunning.getStatus()).thenReturn(runningStatus);
 
-        var quota = terminalJob("job_lookback_quota", new BigQueryError(
-            "rateLimitExceeded", null, "Exceeded rate limits: too many table dml insert operations for this table."
-        ));
+        var quota = terminalJob(
+            "job_lookback_quota", new BigQueryError(
+                "rateLimitExceeded", null, "Exceeded rate limits: too many table dml insert operations for this table."
+            )
+        );
 
         var connection = Mockito.mock(BigQuery.class);
         var reads = new AtomicInteger();
-        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation ->
-            switch (reads.incrementAndGet()) {
-                case 1 -> throw new com.google.cloud.bigquery.BigQueryException(503, "The service is currently unavailable.");
-                case 2 -> stillRunning;
-                default -> quota;
-            }
+        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation -> switch (reads.incrementAndGet()) {
+            case 1 -> throw new com.google.cloud.bigquery.BigQueryException(503, "The service is currently unavailable.");
+            case 2 -> stillRunning;
+            default -> quota;
+        }
         );
 
         var failure = failureOf(task, runContext, () ->
@@ -546,13 +592,12 @@ class BigQueryTransientErrorTest {
 
         var connection = Mockito.mock(BigQuery.class);
         var reads = new AtomicInteger();
-        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation ->
-            switch (reads.incrementAndGet()) {
-                case 1 -> throw new com.google.cloud.bigquery.BigQueryException(503, "The service is currently unavailable.");
-                case 2 -> stillRunning;
-                case 3, 4, 5 -> null;
-                default -> afterResubmit;
-            }
+        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation -> switch (reads.incrementAndGet()) {
+            case 1 -> throw new com.google.cloud.bigquery.BigQueryException(503, "The service is currently unavailable.");
+            case 2 -> stillRunning;
+            case 3, 4, 5 -> null;
+            default -> afterResubmit;
+        }
         );
 
         var failure = failureOf(task, runContext, () ->
@@ -591,8 +636,8 @@ class BigQueryTransientErrorTest {
 
         var connection = Mockito.mock(BigQuery.class);
         // Five misses -- comfortably past MAX_CONSECUTIVE_JOB_MISSES -- then the job appears.
-        Mockito.when(connection.getJob(jobId)).thenAnswer(invocation ->
-            reads.incrementAndGet() <= 5 ? null : finished
+        Mockito.when(connection.getJob(jobId)).thenAnswer(
+            invocation -> reads.incrementAndGet() <= 5 ? null : finished
         );
 
         var failure = failureOf(task, runContext, () -> submitted, connection);
@@ -722,8 +767,7 @@ class BigQueryTransientErrorTest {
         Query task,
         io.kestra.core.runners.RunContext runContext,
         java.util.concurrent.Callable<Job> createJob,
-        BigQuery connection
-    ) {
+        BigQuery connection) {
         var thrown = assertThrows(
             FailsafeException.class, () -> task.waitForJob(
                 runContext.logger(),
