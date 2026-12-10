@@ -97,6 +97,12 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
     @Override
     public Output run(RunContext runContext) throws Exception {
         var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            return this.invoke(runContext, conn);
+        }
+    }
+
+    private Output invoke(RunContext runContext, GcpConnection conn) throws Exception {
         IdTokenCredentials idTokenCredentials = IdTokenCredentials.newBuilder()
             // Cast to IdTokenProvider, not ServiceAccountCredentials: ImpersonatedCredentials also
             // implements it, so an impersonated run no longer throws ClassCastException here.

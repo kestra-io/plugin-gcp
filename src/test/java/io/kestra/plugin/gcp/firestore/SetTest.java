@@ -73,7 +73,7 @@ class SetTest extends AbstractFlociGcpTest {
             FLOCI_GCP.getEmulatorHost()
         );
 
-        try (var firestore = set.connection(runContext)) {
+        try (var firestore = set.connection(runContext, set.gcpConnection(runContext))) {
             try {
                 var output = set.run(runContext);
 

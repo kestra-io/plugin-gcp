@@ -16,6 +16,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.event.Level;
 
+import com.google.api.client.http.GenericUrl;
+
 import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.executions.LogEntry;
@@ -27,10 +29,12 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.core.log.Log;
 import io.kestra.plugin.gcp.bigquery.Query;
 import io.kestra.plugin.gcp.compute.Stop;
 import io.kestra.plugin.gcp.dataflow.GetJob;
 import io.kestra.plugin.gcp.dataproc.clusters.Delete;
+import io.kestra.plugin.gcp.dataproc.jobs.SparkSubmit;
 import io.kestra.plugin.gcp.gcs.Trigger;
 import io.kestra.plugin.gcp.vertexai.Embeddings;
 import io.kestra.plugin.gcp.vertexai.TextCompletion;
@@ -105,9 +109,9 @@ class ProxySupportTest {
     private RunContext runContext() {
         logs.clear();
         TestsUtils.receive(logQueue, either -> logs.add(either.getLeft()));
-        var task = io.kestra.plugin.core.log.Log.builder()
+        var task = Log.builder()
             .id("proxy-test-" + IdUtils.create())
-            .type(io.kestra.plugin.core.log.Log.class.getName())
+            .type(Log.class.getName())
             .message(Property.ofValue("noop"))
             .build();
         return TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -176,6 +180,17 @@ class ProxySupportTest {
                     .projectId(Property.ofValue("my-project"))
                     .region("europe-west3")
                     .clusterName("cluster")
+                    .serviceAccount(sa).proxy(proxy).build()
+            ),
+            scenario(
+                "dataproc jobs (gRPC)",
+                "europe-west3-dataproc.googleapis.com:443",
+                (sa, proxy) -> SparkSubmit.builder()
+                    .id("t").type(SparkSubmit.class.getName())
+                    .projectId(Property.ofValue("my-project"))
+                    .region(Property.ofValue("europe-west3"))
+                    .clusterName(Property.ofValue("cluster"))
+                    .mainClass(Property.ofValue("com.example.Main"))
                     .serviceAccount(sa).proxy(proxy).build()
             ),
             scenario(
@@ -274,7 +289,7 @@ class ProxySupportTest {
             .proxy(proxyConfiguration(proxy, PASSWORD, null))
             .build();
         var conn = task.gcpConnection(runContext());
-        var request = conn.transportFactory().create().createRequestFactory().buildGetRequest(new com.google.api.client.http.GenericUrl("http://oauth2.invalid/ping"));
+        var request = conn.transportFactory().create().createRequestFactory().buildGetRequest(new GenericUrl("http://oauth2.invalid/ping"));
 
         GcpClientProxy.scope(conn).close();
 

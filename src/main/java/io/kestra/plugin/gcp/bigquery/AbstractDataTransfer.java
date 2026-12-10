@@ -28,7 +28,6 @@ import lombok.experimental.SuperBuilder;
 public abstract class AbstractDataTransfer extends AbstractTask {
 
     protected DataTransferServiceClient connection(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
-
         var settings = GcpClientProxy.applyGrpc(DataTransferServiceSettings.newBuilder(), conn)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setHeaderProvider(FixedHeaderProvider.create(Map.of("user-agent", "Kestra/" + runContext.version())))

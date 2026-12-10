@@ -14,6 +14,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
@@ -85,7 +86,8 @@ public class Set extends AbstractFirestore implements RunnableTask<Set.Output> {
 
     @Override
     public Output run(RunContext runContext) throws Exception {
-        try (var firestore = this.connection(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var firestore = this.connection(runContext, conn)) {
             var collectionRef = this.collection(runContext, firestore);
             var documentReference = this.childPath == null ? collectionRef.document() : collectionRef.document(runContext.render(this.childPath).as(String.class).orElseThrow());
             var future = documentReference.set(fields(runContext, this.document));

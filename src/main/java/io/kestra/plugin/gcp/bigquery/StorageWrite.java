@@ -145,7 +145,7 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
         var conn = this.gcpConnection(runContext);
         try (
             var scope = GcpClientProxy.scope(conn);
-            BigQueryWriteClient connection = this.connection(runContext, conn);
+            var connection = this.connection(runContext, conn);
             InputStream inputStream = new BufferedInputStream(runContext.storage().getFile(from), FileSerde.BUFFER_SIZE)
         ) {
             try (JsonStreamWriter writer = this.jsonStreamWriter(runContext, conn, parentTable, connection).build()) {

@@ -1,5 +1,6 @@
 package io.kestra.plugin.gcp.dataform;
 
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.common.collect.ImmutableMap;
 
 import io.kestra.core.models.property.Property;
@@ -7,10 +8,13 @@ import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+
+import static org.mockito.Mockito.mock;
 
 @Singleton
 class DataformTestUtils {
@@ -25,6 +29,10 @@ class DataformTestUtils {
 
     RunContext runContext(Task task) {
         return TestsUtils.mockRunContext(runContextFactory, task, ImmutableMap.of());
+    }
+
+    GcpConnection connection() {
+        return new GcpConnection(mock(GoogleCredentials.class), Property.ofValue(project));
     }
 
     InvokeWorkflow defaultInvokeWorkflowTask(String repositoryId, String workflowConfigId, boolean wait) {

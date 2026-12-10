@@ -10,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Row;
@@ -143,7 +142,7 @@ public class ReadRows extends AbstractBigtable implements RunnableTask<ReadRows.
         var rLimit = runContext.render(this.limit).as(Integer.class);
 
         var conn = this.connection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = this.dataClient(runContext, conn)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = this.dataClient(runContext, conn)) {
             Query query = Query.create(rTableId);
 
             var rPrefix = runContext.render(this.rowKeyPrefix).as(String.class);

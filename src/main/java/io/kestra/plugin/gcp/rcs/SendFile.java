@@ -15,6 +15,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -100,16 +101,18 @@ public class SendFile extends AbstractRcs implements RunnableTask<SendFile.Outpu
             HttpResponse<String> uploadResponse;
             try (var is = runContext.storage().getFile(fileUri)) {
                 var conn = this.gcpConnection(runContext);
-                var token = getAccessToken(conn);
-                var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
-                var targetUrl = this.baseUrl + "/upload/v1/files?agentId=" + java.net.URLEncoder.encode(rAgentId, java.nio.charset.StandardCharsets.UTF_8);
 
                 try (
+                    var scope = GcpClientProxy.scope(conn);
                     var client = new HttpClient(
                         runContext,
                         this.httpConfiguration(conn)
                     )
                 ) {
+                    var token = getAccessToken(conn);
+                    var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
+                    var targetUrl = this.baseUrl + "/upload/v1/files?agentId=" + java.net.URLEncoder.encode(rAgentId, java.nio.charset.StandardCharsets.UTF_8);
+
                     var requestBuilder = HttpRequest.builder()
                         .uri(new URI(targetUrl))
                         .method("POST")

@@ -2,7 +2,6 @@ package io.kestra.plugin.gcp.bigtable;
 
 import java.util.List;
 
-import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.BulkMutation;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Row;
@@ -93,7 +92,7 @@ public class DeleteRows extends AbstractBigtable implements RunnableTask<DeleteR
         var rEnd = runContext.render(this.rowKeyEnd).as(String.class);
 
         var conn = this.connection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = this.dataClient(runContext, conn)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = this.dataClient(runContext, conn)) {
             long count;
 
             if (!rRowKeys.isEmpty()) {

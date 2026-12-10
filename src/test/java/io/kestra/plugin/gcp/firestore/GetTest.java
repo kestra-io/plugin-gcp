@@ -43,7 +43,7 @@ class GetTest extends AbstractFlociGcpTest {
             FLOCI_GCP.getEmulatorHost()
         );
 
-        try (var firestore = get.connection(runContext)) {
+        try (var firestore = get.connection(runContext, get.gcpConnection(runContext))) {
             try {
                 firestore.collection(collection)
                     .document(documentId)

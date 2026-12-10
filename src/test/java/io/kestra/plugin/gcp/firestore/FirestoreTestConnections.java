@@ -5,12 +5,14 @@ import java.util.Map;
 
 import org.mockito.Mockito;
 
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.NoCredentials;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 /**
  * Supplies real Floci-backed Firestore clients to spies of real task instances.
@@ -26,9 +28,12 @@ final class FirestoreTestConnections {
         }
 
         T taskSpy = Mockito.spy(task);
+        Mockito.doReturn(new GcpConnection(GoogleCredentials.newBuilder().build(), task.getProjectId()))
+            .when(taskSpy)
+            .gcpConnection(Mockito.any(RunContext.class));
         Mockito.doAnswer(invocation -> connection(taskSpy, endpoint, invocation.getArgument(0)))
             .when(taskSpy)
-            .connection(Mockito.any(RunContext.class));
+            .connection(Mockito.any(RunContext.class), Mockito.any());
 
         return taskSpy;
     }

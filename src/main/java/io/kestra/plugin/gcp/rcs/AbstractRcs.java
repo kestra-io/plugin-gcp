@@ -72,19 +72,21 @@ public abstract class AbstractRcs extends AbstractTask {
 
     protected HttpResponse<String> executeRequest(RunContext runContext, String endpointPath, String httpMethod, HttpRequest.RequestBody requestBody) throws Exception {
         var conn = this.gcpConnection(runContext);
-        var token = getAccessToken(conn);
-        var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
-
-        var renderedPath = runContext.render(endpointPath);
-        var separator = renderedPath.contains("?") ? "&" : "?";
-        var targetUrl = this.baseUrl + renderedPath + separator + "agentId=" + java.net.URLEncoder.encode(rAgentId, StandardCharsets.UTF_8);
 
         try (
+            var scope = GcpClientProxy.scope(conn);
             var client = new HttpClient(
                 runContext,
                 this.httpConfiguration(conn)
             )
         ) {
+            var token = getAccessToken(conn);
+            var rAgentId = runContext.render(this.agentId).as(String.class).orElseThrow();
+
+            var renderedPath = runContext.render(endpointPath);
+            var separator = renderedPath.contains("?") ? "&" : "?";
+            var targetUrl = this.baseUrl + renderedPath + separator + "agentId=" + java.net.URLEncoder.encode(rAgentId, StandardCharsets.UTF_8);
+
             var requestBuilder = HttpRequest.builder()
                 .uri(new URI(targetUrl))
                 .method(httpMethod)

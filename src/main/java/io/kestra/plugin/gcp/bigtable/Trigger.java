@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Row;
@@ -188,7 +187,7 @@ public class Trigger extends AbstractTrigger
         List<Row> matchedRows = new ArrayList<>();
 
         var conn = clientFactory.connection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); BigtableDataClient client = clientFactory.dataClient(runContext, conn)) {
+        try (var scope = GcpClientProxy.scope(conn); var client = clientFactory.dataClient(runContext, conn)) {
             Query query = Query.create(rTableId).limit(rMaxRows);
 
             if (rPrefix.isPresent()) {
