@@ -1,8 +1,8 @@
 group: io.kestra.plugin.gcp.gcs
 name: "gcs"
 title: "Google Cloud Storage (GCS)"
-description: "Store, manage, and access files in Google Cloud Storage. Move data reliably between systems with simple file operations."
-body: ""
+description: "Store, manage, access, and share files in Google Cloud Storage with V4 signed URLs. Move data reliably between systems with simple file operations."
+body: "Use these tasks to upload, download, list, copy, compose, and delete objects in Google Cloud Storage, manage buckets and IAM policies, generate time-limited V4 signed URLs for secure object sharing or uploads, and trigger flows on new objects."
 videos: []
 createdBy: "Kestra Core Team"
 managedBy: "Kestra Core Team"
