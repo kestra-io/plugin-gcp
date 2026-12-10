@@ -140,7 +140,7 @@ class ProxySupportTest {
                 "gcs (REST)",
                 "storage.googleapis.com:443",
                 (sa, proxy) -> io.kestra.plugin.gcp.gcs.Delete.builder()
-                    .id("t").type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
                     .uri(Property.ofValue("gs://some-bucket/some-blob"))
                     .serviceAccount(sa).proxy(proxy).build()
             ),
@@ -148,7 +148,7 @@ class ProxySupportTest {
                 "bigquery (REST)",
                 "bigquery.googleapis.com:443",
                 (sa, proxy) -> Query.builder()
-                    .id("t").type(Query.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(Query.class.getName())
                     .sql(Property.ofValue("SELECT 1"))
                     .serviceAccount(sa).proxy(proxy).build()
             ),
@@ -156,7 +156,7 @@ class ProxySupportTest {
                 "compute (HttpJson)",
                 "compute.googleapis.com:443",
                 (sa, proxy) -> Stop.builder()
-                    .id("t").type(Stop.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(Stop.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .zone(Property.ofValue("europe-west1-b"))
                     .instanceName(Property.ofValue("vm"))
@@ -166,7 +166,7 @@ class ProxySupportTest {
                 "dataflow (google-api-client)",
                 "dataflow.googleapis.com:443",
                 (sa, proxy) -> GetJob.builder()
-                    .id("t").type(GetJob.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(GetJob.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .location(Property.ofValue("europe-west1"))
                     .jobId(Property.ofValue("job"))
@@ -176,7 +176,7 @@ class ProxySupportTest {
                 "dataproc (gRPC)",
                 "europe-west3-dataproc.googleapis.com:443",
                 (sa, proxy) -> Delete.builder()
-                    .id("t").type(Delete.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(Delete.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .region("europe-west3")
                     .clusterName("cluster")
@@ -186,7 +186,7 @@ class ProxySupportTest {
                 "dataproc jobs (gRPC)",
                 "europe-west3-dataproc.googleapis.com:443",
                 (sa, proxy) -> SparkSubmit.builder()
-                    .id("t").type(SparkSubmit.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(SparkSubmit.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .region(Property.ofValue("europe-west3"))
                     .clusterName(Property.ofValue("cluster"))
@@ -197,7 +197,7 @@ class ProxySupportTest {
                 "vertexai Embeddings (gRPC)",
                 "europe-west1-aiplatform.googleapis.com:443",
                 (sa, proxy) -> Embeddings.builder()
-                    .id("t").type(Embeddings.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(Embeddings.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .region(Property.ofValue("europe-west1"))
                     .text(Property.ofValue("hello"))
@@ -207,7 +207,7 @@ class ProxySupportTest {
                 "vertexai SDK (gRPC)",
                 "europe-west1-aiplatform.googleapis.com:443",
                 (sa, proxy) -> TextCompletion.builder()
-                    .id("t").type(TextCompletion.class.getName())
+                    .id("proxy-" + IdUtils.create()).type(TextCompletion.class.getName())
                     .projectId(Property.ofValue("my-project"))
                     .region(Property.ofValue("europe-west1"))
                     .prompt(Property.ofValue("hello"))
@@ -239,7 +239,7 @@ class ProxySupportTest {
     void shouldGoThroughTheProxyForTheTriggerToo() throws Exception {
         var proxy = startProxy();
         var trigger = Trigger.builder()
-            .id("t").type(Trigger.class.getName())
+            .id("proxy-" + IdUtils.create()).type(Trigger.class.getName())
             .from(Property.ofValue("gs://some-bucket/dir/"))
             .serviceAccount(serviceAccount())
             .proxy(proxyConfiguration(proxy, PASSWORD, null))
@@ -283,7 +283,7 @@ class ProxySupportTest {
     void shouldCloseTheTransportFactoryWithTheScope() throws Exception {
         var proxy = startProxy();
         var task = io.kestra.plugin.gcp.gcs.Delete.builder()
-            .id("t").type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
+            .id("proxy-" + IdUtils.create()).type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
             .uri(Property.ofValue("gs://some-bucket/some-blob"))
             .serviceAccount(serviceAccount())
             .proxy(proxyConfiguration(proxy, PASSWORD, null))
@@ -300,7 +300,7 @@ class ProxySupportTest {
     void shouldRejectSocksForGrpcBeforeAnyConnection() throws Exception {
         var proxy = startProxy();
         var task = Delete.builder()
-            .id("t").type(Delete.class.getName())
+            .id("proxy-" + IdUtils.create()).type(Delete.class.getName())
             .projectId(Property.ofValue("my-project"))
             .region("europe-west3")
             .clusterName("cluster")
@@ -323,7 +323,7 @@ class ProxySupportTest {
 
     private static io.kestra.plugin.gcp.gcs.Delete gcsTask(Property<String> serviceAccount, ProxyConfiguration proxy) {
         return io.kestra.plugin.gcp.gcs.Delete.builder()
-            .id("t").type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
+            .id("proxy-" + IdUtils.create()).type(io.kestra.plugin.gcp.gcs.Delete.class.getName())
             .uri(Property.ofValue("gs://some-bucket/some-blob"))
             .serviceAccount(serviceAccount).proxy(proxy).build();
     }
