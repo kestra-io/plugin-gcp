@@ -1,0 +1,8 @@
+group: io.kestra.plugin.gcp.fcm
+name: fcm
+title: Firebase Cloud Messaging (FCM)
+description: "Send push notifications and data messages using Firebase Cloud Messaging (FCM)."
+body: "Use this task to send push notifications to device registration tokens, topics, or condition expressions using the FCM v1 HTTP API and GCP service account credentials."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
