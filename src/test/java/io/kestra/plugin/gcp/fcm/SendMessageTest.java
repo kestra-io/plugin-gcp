@@ -1,26 +1,24 @@
 package io.kestra.plugin.gcp.fcm;
 
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import com.sun.net.httpserver.HttpServer;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
+import io.kestra.core.http.client.HttpClientResponseException;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
-import io.kestra.core.runners.RunContextFactory;
-import io.kestra.core.serializers.JacksonMapper;
 
+import io.kestra.core.runners.RunContextFactory;
 import jakarta.inject.Inject;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,42 +28,25 @@ class SendMessageTest {
     @Inject
     private RunContextFactory runContextFactory;
 
-    private HttpServer server;
-    private String baseUrl;
-    private final AtomicReference<String> capturedPath = new AtomicReference<>();
-    private final AtomicReference<String> capturedAuth = new AtomicReference<>();
-    private final AtomicReference<String> capturedBody = new AtomicReference<>();
+    private WireMockServer wireMock;
 
     @BeforeEach
-    void setUp() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
-        server.createContext("/", exchange ->
-        {
-            capturedPath.set(exchange.getRequestURI().getPath());
-            capturedAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
-            capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-
-            byte[] response = "{\"name\":\"projects/my-project/messages/0:123456\"}".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, response.length);
-            exchange.getResponseBody().write(response);
-            exchange.close();
-        });
-        server.start();
-        baseUrl = "http://localhost:" + server.getAddress().getPort();
+    void setUp() {
+        wireMock = new WireMockServer(WireMockConfiguration.wireMockConfig().dynamicPort());
+        wireMock.start();
     }
 
     @AfterEach
     void tearDown() {
-        if (server != null) {
-            server.stop(0);
+        if (wireMock != null) {
+            wireMock.stop();
         }
     }
 
     @Test
     void shouldThrowWhenNoTargetSpecified() {
-        RunContext runContext = runContextFactory.of();
-        SendMessage task = SendMessage.builder()
+        var runContext = runContextFactory.of();
+        var task = SendMessage.builder()
             .projectId(Property.ofValue("my-project"))
             .title(Property.ofValue("Hello"))
             .build();
@@ -77,8 +58,8 @@ class SendMessageTest {
 
     @Test
     void shouldThrowWhenMultipleTargetsSpecified() {
-        RunContext runContext = runContextFactory.of();
-        SendMessage task = SendMessage.builder()
+        var runContext = runContextFactory.of();
+        var task = SendMessage.builder()
             .projectId(Property.ofValue("my-project"))
             .token(Property.ofValue("device-token"))
             .topic(Property.ofValue("alerts"))
@@ -91,53 +72,130 @@ class SendMessageTest {
 
     @Test
     void shouldSendNotificationToToken() throws Exception {
-        RunContext runContext = runContextFactory.of();
-        SendMessage task = Mockito.spy(
-            SendMessage.builder()
-                .projectId(Property.ofValue("my-project"))
-                .token(Property.ofValue("device-token-123"))
-                .title(Property.ofValue("Deploy"))
-                .body(Property.ofValue("Release v1.0"))
-                .data(Property.ofValue(Map.of("env", "prod")))
-                .validateOnly(Property.ofValue(true))
-                .baseUrl(baseUrl)
-                .build()
+        wireMock.stubFor(
+            post(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .willReturn(okJson("{\"name\":\"projects/my-project/messages/0:123456\"}"))
         );
-        Mockito.doReturn("test-access-token").when(task).getAccessToken(any());
 
-        SendMessage.Output output = task.run(runContext);
+        var runContext = runContextFactory.of();
+        var task = Mockito.spy(SendMessage.builder()
+            .projectId(Property.ofValue("my-project"))
+            .token(Property.ofValue("device-token-123"))
+            .title(Property.ofValue("Deploy"))
+            .body(Property.ofValue("Release v1.0"))
+            .data(Property.ofValue(Map.of("env", "prod")))
+            .validateOnly(Property.ofValue(true))
+            .baseUrl(wireMock.baseUrl())
+            .build());
+        Mockito.doReturn(new SendMessage.FcmConnection("my-project", "test-access-token"))
+            .when(task).resolveConnection(any(RunContext.class));
+
+        var output = task.run(runContext);
 
         assertThat(output.getMessageId()).isEqualTo("projects/my-project/messages/0:123456");
-        assertThat(capturedPath.get()).isEqualTo("/v1/projects/my-project/messages:send");
-        assertThat(capturedAuth.get()).isEqualTo("Bearer test-access-token");
-
-        Map<String, Object> body = JacksonMapper.toMap(capturedBody.get());
-        assertThat(body.get("validate_only")).isEqualTo(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> message = (Map<String, Object>) body.get("message");
-        assertThat(message.get("token")).isEqualTo("device-token-123");
+        wireMock.verify(
+            postRequestedFor(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .withHeader("Authorization", equalTo("Bearer test-access-token"))
+                .withRequestBody(matchingJsonPath("$.validate_only", equalTo("true")))
+                .withRequestBody(matchingJsonPath("$.message.token", equalTo("device-token-123")))
+        );
     }
 
     @Test
-    void shouldSendNotificationToTopic() throws Exception {
-        RunContext runContext = runContextFactory.of();
-        SendMessage task = Mockito.spy(
-            SendMessage.builder()
-                .projectId(Property.ofValue("my-project"))
-                .topic(Property.ofValue("alerts"))
-                .title(Property.ofValue("Alert"))
-                .body(Property.ofValue("CPU high"))
-                .baseUrl(baseUrl)
-                .build()
+    void shouldSendNotificationToTopicWithRenderedExpression() throws Exception {
+        wireMock.stubFor(
+            post(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .willReturn(okJson("{\"name\":\"projects/my-project/messages/0:789\"}"))
         );
-        Mockito.doReturn("test-access-token").when(task).getAccessToken(any());
 
-        SendMessage.Output output = task.run(runContext);
+        var runContext = runContextFactory.of();
+        var task = Mockito.spy(SendMessage.builder()
+            .projectId(Property.ofValue("my-project"))
+            .topic(Property.ofExpression("{{ 'alerts' }}"))
+            .title(Property.ofValue("Alert"))
+            .body(Property.ofValue("CPU high"))
+            .baseUrl(wireMock.baseUrl())
+            .build());
+        Mockito.doReturn(new SendMessage.FcmConnection("my-project", "test-access-token"))
+            .when(task).resolveConnection(any(RunContext.class));
 
-        assertThat(output.getMessageId()).isEqualTo("projects/my-project/messages/0:123456");
-        Map<String, Object> body = JacksonMapper.toMap(capturedBody.get());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> message = (Map<String, Object>) body.get("message");
-        assertThat(message.get("topic")).isEqualTo("alerts");
+        var output = task.run(runContext);
+
+        assertThat(output.getMessageId()).isEqualTo("projects/my-project/messages/0:789");
+        wireMock.verify(
+            postRequestedFor(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .withRequestBody(matchingJsonPath("$.message.topic", equalTo("alerts")))
+        );
+    }
+
+    @Test
+    void shouldSendNotificationToCondition() throws Exception {
+        wireMock.stubFor(
+            post(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .willReturn(okJson("{\"name\":\"projects/my-project/messages/0:cond\"}"))
+        );
+
+        var runContext = runContextFactory.of();
+        var task = Mockito.spy(SendMessage.builder()
+            .projectId(Property.ofValue("my-project"))
+            .condition(Property.ofValue("'TopicA' in topics && 'TopicB' in topics"))
+            .title(Property.ofValue("Condition Alert"))
+            .baseUrl(wireMock.baseUrl())
+            .build());
+        Mockito.doReturn(new SendMessage.FcmConnection("my-project", "test-access-token"))
+            .when(task).resolveConnection(any(RunContext.class));
+
+        var output = task.run(runContext);
+
+        assertThat(output.getMessageId()).isEqualTo("projects/my-project/messages/0:cond");
+        wireMock.verify(
+            postRequestedFor(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .withRequestBody(matchingJsonPath("$.message.condition", equalTo("'TopicA' in topics && 'TopicB' in topics")))
+        );
+    }
+
+    @Test
+    void shouldTranslateFcmErrorResponse() throws Exception {
+        wireMock.stubFor(
+            post(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .willReturn(aResponse().withStatus(404).withBody("{\"error\":{\"status\":\"NOT_FOUND\",\"message\":\"Requested entity was not found.\"}}"))
+        );
+
+        var runContext = runContextFactory.of();
+        var task = Mockito.spy(SendMessage.builder()
+            .projectId(Property.ofValue("my-project"))
+            .token(Property.ofValue("unregistered-token"))
+            .title(Property.ofValue("Test"))
+            .baseUrl(wireMock.baseUrl())
+            .build());
+        Mockito.doReturn(new SendMessage.FcmConnection("my-project", "test-access-token"))
+            .when(task).resolveConnection(any(RunContext.class));
+
+        assertThatThrownBy(() -> task.run(runContext))
+            .isInstanceOf(HttpClientResponseException.class)
+            .hasMessageContaining("404")
+            .hasMessageContaining("NOT_FOUND");
+    }
+
+    @Test
+    void shouldThrowOnEmptyResponseBody() throws Exception {
+        wireMock.stubFor(
+            post(urlEqualTo("/v1/projects/my-project/messages:send"))
+                .willReturn(aResponse().withStatus(200).withBody(""))
+        );
+
+        var runContext = runContextFactory.of();
+        var task = Mockito.spy(SendMessage.builder()
+            .projectId(Property.ofValue("my-project"))
+            .token(Property.ofValue("device-token"))
+            .title(Property.ofValue("Test"))
+            .baseUrl(wireMock.baseUrl())
+            .build());
+        Mockito.doReturn(new SendMessage.FcmConnection("my-project", "test-access-token"))
+            .when(task).resolveConnection(any(RunContext.class));
+
+        assertThatThrownBy(() -> task.run(runContext))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Empty response from FCM API");
     }
 }
