@@ -50,7 +50,7 @@ public abstract class AbstractBilling extends AbstractTask {
     protected IllegalStateException handleApiException(ApiException e, String operation, String requiredPermission) {
         return new IllegalStateException(
             "Google Cloud Billing API error during " + operation + " (Status: " + e.getStatusCode().getCode() + "). " +
-                "Ensure the necessary API is enabled and caller has '" + requiredPermission + "' permission. Details: " + e.getMessage(),
+            "Ensure the necessary API is enabled and caller has '" + requiredPermission + "' permission. Details: " + e.getMessage(),
             e
         );
     }

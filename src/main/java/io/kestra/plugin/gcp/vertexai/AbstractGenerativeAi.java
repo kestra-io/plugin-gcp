@@ -163,13 +163,17 @@ abstract class AbstractGenerativeAi extends AbstractTask {
 
     // common response objects
     public record Prediction(
-        @Schema(title = "Safety attributes and moderation details") SafetyAttributes safetyAttributes,
+        @Schema(title = "Safety attributes and moderation details")
+        SafetyAttributes safetyAttributes,
 
-        @Schema(title = "Citation metadata for the generated content") CitationMetadata citationMetadata,
+        @Schema(title = "Citation metadata for the generated content")
+        CitationMetadata citationMetadata,
 
         @Schema(
             title = "Generated text content; null when the candidate was blocked by safety or moderation filters (see safetyAttributes.blocked)"
-        ) String content) {
+        )
+        String content
+    ) {
         public static Prediction of(Candidate candidate) {
             var parts = candidate.getContent().getPartsList();
             var content = parts.isEmpty() ? null : parts.stream().map(Part::getText).collect(Collectors.joining());
@@ -183,7 +187,9 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     }
 
     public record CitationMetadata(
-        @Schema(title = "List of citation sources") List<Citation> citations) {
+        @Schema(title = "List of citation sources")
+        List<Citation> citations
+    ) {
         public static CitationMetadata of(com.google.cloud.vertexai.api.CitationMetadata citationMetadata) {
             return new CitationMetadata(
                 citationMetadata.getCitationsList().stream().map(citation -> new Citation(List.of(citation.getTitle()))).toList()
@@ -192,17 +198,23 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     }
 
     public record Citation(
-        @Schema(title = "Citation source titles") List<String> citations) {
+        @Schema(title = "Citation source titles")
+        List<String> citations
+    ) {
     }
 
     public record SafetyAttributes(
-        @Schema(title = "Severity scores for each safety category") List<Float> scores,
+        @Schema(title = "Severity scores for each safety category")
+        List<Float> scores,
 
-        @Schema(title = "Safety categories evaluated for the response") List<String> categories,
+        @Schema(title = "Safety categories evaluated for the response")
+        List<String> categories,
 
         @Schema(
             title = "Whether the response was blocked by safety filters or moderation reasons (SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, MODEL_ARMOR)"
-        ) Boolean blocked) {
+        )
+        Boolean blocked
+    ) {
         static SafetyAttributes of(List<SafetyRating> safetyRatingsList, Candidate.FinishReason finishReason) {
             var isBlockedByFinishReason = finishReason == Candidate.FinishReason.SAFETY
                 || finishReason == Candidate.FinishReason.RECITATION

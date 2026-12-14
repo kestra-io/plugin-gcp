@@ -13,17 +13,17 @@ import com.google.protobuf.Timestamp;
 import com.google.protobuf.util.JsonFormat;
 
 import io.kestra.core.models.annotations.*;
-import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
-import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 @SuperBuilder
 @ToString

@@ -2,7 +2,9 @@ package io.kestra.plugin.gcp.spanner;
 
 import java.util.List;
 
+import com.google.api.gax.longrunning.OperationFuture;
 import com.google.cloud.spanner.*;
+import com.google.spanner.admin.database.v1.CreateDatabaseMetadata;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -11,7 +13,6 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
-
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -60,7 +61,7 @@ public class CreateDatabase extends AbstractSpanner implements RunnableTask<Crea
     @Override
     public Output run(RunContext runContext) throws Exception {
         var dbId = this.databaseId(runContext);
-        var rExtraDdl = this.extraDdl != null ? runContext.render(this.extraDdl).asList(String.class) : List.<String> of();
+        var rExtraDdl = this.extraDdl != null ? runContext.render(this.extraDdl).asList(String.class) : List.<String>of();
 
         var conn = this.connection(runContext);
         try (var scope = GcpClientProxy.scope(conn); var spanner = this.spannerClient(runContext, conn)) {

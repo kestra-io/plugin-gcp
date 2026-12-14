@@ -11,17 +11,17 @@ import com.google.monitoring.v3.*;
 import com.google.protobuf.Timestamp;
 
 import io.kestra.core.models.annotations.*;
-import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
-import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
 import static io.kestra.core.utils.Rethrow.throwFunction;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 @SuperBuilder
 @ToString

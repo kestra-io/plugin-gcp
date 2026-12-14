@@ -75,8 +75,7 @@ abstract class AbstractPubSub extends AbstractTask implements PubSubConnectionIn
     }
 
     // `conn` must come from gcpConnection first: it backfills the inferred projectId read by the names below.
-    public ProjectSubscriptionName createSubscription(RunContext runContext, String subscription, boolean autoCreateSubscription, GcpConnection conn)
-        throws IOException, IllegalVariableEvaluationException {
+    public ProjectSubscriptionName createSubscription(RunContext runContext, String subscription, boolean autoCreateSubscription, GcpConnection conn) throws IOException, IllegalVariableEvaluationException {
         TopicName topicName = TopicName.of(runContext.render(projectId).as(String.class).orElse(null), runContext.render(topic).as(String.class).orElseThrow());
         ProjectSubscriptionName subscriptionName = ProjectSubscriptionName.of(runContext.render(projectId).as(String.class).orElse(null), runContext.render(subscription));
 
