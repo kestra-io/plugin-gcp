@@ -76,14 +76,14 @@ dependencies {
     compileOnly group: 'dev.failsafe', name: 'failsafe'
 
     // Shared kernel: GcpInterface / CredentialService / AbstractTask
-    api 'io.kestra.plugin:plugin-gcp-lib:1.1.4'
+    api 'io.kestra.plugin:plugin-gcp-lib:1.2.0'
 
     // Google libraries are managed by the the Kestra Platform so they are aligned on all plugins
     api 'com.google.cloud:google-cloud-storage'
     api 'com.google.cloud:google-cloud-bigquery'
     api 'com.google.cloud:google-cloud-bigquerystorage'
-    api 'com.google.cloud:google-cloud-bigtable:2.89.0'
-    api 'com.google.cloud:google-cloud-spanner:6.128.0'
+    api 'com.google.cloud:google-cloud-bigtable:2.90.0'
+    api 'com.google.cloud:google-cloud-spanner:6.129.0'
     api 'com.google.cloud:google-cloud-bigquerydatatransfer'
     api 'com.google.apis:google-api-services-dataflow:v1b3-rev20240430-2.0.0'
     api 'com.google.cloud:google-cloud-container'
