@@ -62,8 +62,10 @@ public class Delete extends AbstractGcs implements RunnableTask<Delete.Output> {
 
     @Override
     public Output run(RunContext runContext) throws Exception {
-        Storage connection = this.connection(runContext);
+        return this.run(runContext, this.connection(runContext));
+    }
 
+    Output run(RunContext runContext, Storage connection) throws Exception {
         Logger logger = runContext.logger();
         URI render = encode(runContext, runContext.render(this.uri).as(String.class).orElse(null));
 

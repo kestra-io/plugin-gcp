@@ -28,8 +28,10 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.pubsub.model.Message;
 import io.kestra.plugin.gcp.pubsub.model.SerdeType;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -205,6 +207,13 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
             throw new IllegalArgumentException("'maxDuration' or 'maxRecords' must be set to avoid an infinite loop");
         }
 
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            return this.consume(runContext, conn);
+        }
+    }
+
+    private Output consume(RunContext runContext, GcpConnection conn) throws Exception {
         var rMaxRecords = runContext.render(this.maxRecords).as(Integer.class).orElse(null);
         if (rMaxRecords != null && rMaxRecords < 1) {
             throw new IllegalArgumentException("'maxRecords' must be 1 or more");
@@ -213,7 +222,8 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
         var subscriptionName = this.createSubscription(
             runContext,
             runContext.render(subscription).as(String.class).orElseThrow(),
-            runContext.render(autoCreateSubscription).as(Boolean.class).orElseThrow()
+            runContext.render(autoCreateSubscription).as(Boolean.class).orElseThrow(),
+            conn
         );
         var total = new AtomicInteger();
         var started = ZonedDateTime.now();
@@ -234,7 +244,7 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                 threadException
             );
             var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
-                .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)));
+                .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
             if (rMaxRecords != null) {
                 // don't prefetch more than maxRecords: every extra message would only be nacked
                 var defaultFlowControl = Subscriber.Builder.getDefaultFlowControlSettings();
@@ -244,6 +254,7 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                         .build()
                 );
             }
+            applySubscriberProxy(subscriberBuilder, conn);
             var subscriber = subscriberBuilder.build();
 
             this.trackConsumer(subscriber, latch, runContext.logger());
@@ -297,8 +308,7 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
         ZonedDateTime started,
         AtomicInteger total,
         CountDownLatch latch,
-        AtomicReference<Exception> threadException
-    ) {
+        AtomicReference<Exception> threadException) {
         return (message, consumer) ->
         {
             // receiver runs concurrently on prefetched messages: reserve a slot, nack past maxRecords

@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.dataproc.v1.Job;
 import com.google.cloud.dataproc.v1.JobControllerClient;
 import com.google.cloud.dataproc.v1.JobControllerSettings;
@@ -22,6 +23,7 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import jakarta.inject.Inject;
 
@@ -43,20 +45,26 @@ class SparkSubmitTest {
     @Inject
     private RunContextFactory runContextFactory;
 
+    private static GcpConnection connection() {
+        return new GcpConnection(mock(GoogleCredentials.class), Property.ofValue("my-project"));
+    }
+
     @Test
     void shouldSubmitSparkJobWithMainClassAndPollToDone() throws Exception {
         var client = mock(JobControllerClient.class);
         var submittedJobCapture = new AtomicReference<Job>();
 
         when(client.submitJob(eq("my-project"), eq("us-central1"), any(Job.class)))
-            .thenAnswer(invocation -> {
+            .thenAnswer(invocation ->
+            {
                 submittedJobCapture.set(invocation.getArgument(2));
                 return jobWithState("custom-job-1", JobStatus.State.PENDING, null, null);
             });
 
         var pollCount = new AtomicInteger(0);
         when(client.getJob("my-project", "us-central1", "custom-job-1"))
-            .thenAnswer(invocation -> {
+            .thenAnswer(invocation ->
+            {
                 if (pollCount.incrementAndGet() == 1) {
                     return jobWithState("custom-job-1", JobStatus.State.RUNNING, null, null);
                 }
@@ -84,7 +92,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         doReturn(client).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -114,7 +123,8 @@ class SparkSubmitTest {
         var submittedJobCapture = new AtomicReference<Job>();
 
         when(client.submitJob(eq("my-project"), eq("europe-west3"), any(Job.class)))
-            .thenAnswer(invocation -> {
+            .thenAnswer(invocation ->
+            {
                 submittedJobCapture.set(invocation.getArgument(2));
                 return jobWithState("generated-id-123", JobStatus.State.PENDING, null, null);
             });
@@ -134,7 +144,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("europe-west3"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("europe-west3"), any());
         doReturn(client).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -199,7 +210,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         doReturn(client).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -230,7 +242,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         doReturn(client).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -263,7 +276,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         Mockito.doReturn(client).doReturn(cancelClient).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -300,7 +314,8 @@ class SparkSubmitTest {
         );
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         Mockito.doReturn(client).doReturn(cancelClient).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -355,7 +370,8 @@ class SparkSubmitTest {
             .thenReturn(jobWithState("kill-job-1", JobStatus.State.PENDING, null, null));
 
         when(client.getJob("my-project", "us-central1", "kill-job-1"))
-            .thenAnswer(invocation -> {
+            .thenAnswer(invocation ->
+            {
                 taskRef.get().kill();
                 return jobWithState("kill-job-1", JobStatus.State.RUNNING, null, null);
             });
@@ -375,7 +391,8 @@ class SparkSubmitTest {
         taskRef.set(task);
 
         var settings = mock(JobControllerSettings.class);
-        doReturn(settings).when(task).jobControllerSettings(any(RunContext.class), eq("us-central1"));
+        doReturn(connection()).when(task).gcpConnection(any(RunContext.class));
+        doReturn(settings).when(task).jobControllerSettings(eq("us-central1"), any());
         Mockito.doReturn(client).doReturn(cancelClient).when(task).jobControllerClient(settings);
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());

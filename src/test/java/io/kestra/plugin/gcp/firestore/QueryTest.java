@@ -58,7 +58,7 @@ class QueryTest extends AbstractFlociGcpTest {
         try {
             var people = seedPeople(query, runContext, collectionName);
 
-            try (var firestore = query.connection(runContext)) {
+            try (var firestore = query.connection(runContext, query.gcpConnection(runContext))) {
                 var seededCount = firestore.collection(collectionName)
                     .get()
                     .get(OPERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -351,7 +351,7 @@ class QueryTest extends AbstractFlociGcpTest {
         );
 
         var rows = new ArrayList<Map<String, Object>>(documents.size());
-        try (var firestore = query.connection(runContext)) {
+        try (var firestore = query.connection(runContext, query.gcpConnection(runContext))) {
             var collection = firestore.collection(collectionName);
             for (var document : documents) {
                 collection.document(document.getKey())
@@ -368,7 +368,7 @@ class QueryTest extends AbstractFlociGcpTest {
     }
 
     private void clearCollection(Query query, RunContext runContext, String collectionName) throws Exception {
-        try (var firestore = query.connection(runContext)) {
+        try (var firestore = query.connection(runContext, query.gcpConnection(runContext))) {
             FirestoreTestUtil.clearCollection(firestore, collectionName);
         }
     }

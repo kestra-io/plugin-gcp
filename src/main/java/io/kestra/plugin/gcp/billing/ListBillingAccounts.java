@@ -9,6 +9,7 @@ import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.billing.models.BillingAccount;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -50,7 +51,8 @@ public class ListBillingAccounts extends AbstractBilling implements RunnableTask
         logger.debug("Listing GCP billing accounts");
 
         var billingAccounts = new ArrayList<BillingAccount>();
-        try (var client = this.cloudBillingClient(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.cloudBillingClient(runContext, conn)) {
             var response = client.listBillingAccounts();
             for (var account : response.iterateAll()) {
                 billingAccounts.add(BillingAccount.of(account));

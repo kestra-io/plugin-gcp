@@ -6,6 +6,7 @@ import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -44,7 +45,8 @@ public class DeleteDatabase extends AbstractSpanner implements RunnableTask<Dele
     public Output run(RunContext runContext) throws Exception {
         var dbId = this.databaseId(runContext);
 
-        try (var spanner = this.spannerClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var spanner = this.spannerClient(runContext, conn)) {
             var adminClient = spanner.getDatabaseAdminClient();
             adminClient.dropDatabase(dbId.getInstanceId().getInstance(), dbId.getDatabase());
         }

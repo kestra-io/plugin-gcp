@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -18,6 +19,7 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.models.triggers.*;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
@@ -62,6 +64,13 @@ import lombok.experimental.SuperBuilder;
 )
 @StoreFetchValidation
 public class Trigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<Query.Output>, QueryInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
+
     @Schema(
         title = "Polling interval",
         description = "Duration between query runs; defaults to 60 seconds"
@@ -130,6 +139,7 @@ public class Trigger extends AbstractTrigger implements PollingTriggerInterface,
             .type(Query.class.getName())
             .projectId(this.projectId)
             .serviceAccount(this.serviceAccount)
+            .proxy(this.proxy)
             .scopes(this.scopes)
             .sql(this.sql)
             .legacySql(this.legacySql)

@@ -59,10 +59,14 @@ class SpannerServiceArrayTest {
     @Test
     void shouldDeserializeBytesArray() {
         var row = Struct.newBuilder()
-            .set("c").to(Value.bytesArray(Arrays.asList(
-                ByteArray.copyFrom("hello".getBytes()),
-                null
-            )))
+            .set("c").to(
+                Value.bytesArray(
+                    Arrays.asList(
+                        ByteArray.copyFrom("hello".getBytes()),
+                        null
+                    )
+                )
+            )
             .build();
 
         @SuppressWarnings("unchecked")

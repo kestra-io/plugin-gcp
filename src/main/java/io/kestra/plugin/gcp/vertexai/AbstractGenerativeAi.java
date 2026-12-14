@@ -1,5 +1,7 @@
 package io.kestra.plugin.gcp.vertexai;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -11,7 +13,9 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
@@ -56,6 +60,28 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     @PluginProperty(dynamic = true, group = "advanced")
     @Builder.Default
     private Property<String> modelId = Property.ofValue("gemini-pro");
+
+    // The SDK builds its own channel; with a proxy it must be handed a prediction client that uses the proxied one.
+    protected VertexAI buildVertexAI(GcpConnection conn, String projectId, String region) throws IOException {
+        var builder = new VertexAI.Builder().setProjectId(projectId).setLocation(region).setCredentials(conn.credentials());
+
+        if (GcpClientProxy.hasProxy(conn)) {
+            var settings = GcpClientProxy.applyGrpc(PredictionServiceSettings.newBuilder(), conn)
+                .setEndpoint(region + "-aiplatform.googleapis.com:443")
+                .setCredentialsProvider(GcpClientProxy.credentials(conn))
+                .build();
+            builder.setPredictionClientSupplier(() ->
+            {
+                try {
+                    return PredictionServiceClient.create(settings);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        }
+
+        return builder.build();
+    }
 
     protected GenerativeModel buildModel(String modelName, VertexAI vertexAI) {
         GenerativeModel model = new GenerativeModel(modelName, vertexAI);

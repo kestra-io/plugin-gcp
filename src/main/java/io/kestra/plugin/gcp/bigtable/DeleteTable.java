@@ -1,13 +1,12 @@
 package io.kestra.plugin.gcp.bigtable;
 
-import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClient;
-
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -55,7 +54,8 @@ public class DeleteTable extends AbstractBigtable implements RunnableTask<Delete
     public Output run(RunContext runContext) throws Exception {
         String rTableId = runContext.render(this.tableId).as(String.class).orElseThrow();
 
-        try (BigtableTableAdminClient client = this.adminClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.adminClient(runContext, conn)) {
             client.deleteTable(rTableId);
         }
 

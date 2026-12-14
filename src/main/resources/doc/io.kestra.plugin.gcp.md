@@ -12,6 +12,10 @@ All tasks must be authenticated for the Google Cloud Platform. You can do it in 
 
 You can also set authentication scopes. By default only one scope is used: `https://www.googleapis.com/auth/cloud-platform`.
 
+## Proxy
+
+Set the `proxy` property (`address`, `port` and, optionally, `username` and `password`) on a task or a trigger to send every call to Google through a proxy, including the token calls. An `HTTP` proxy is used by default and supports Basic authentication; use `{{ secret('PROXY_PASSWORD') }}` for the password. `type: SOCKS` (without credentials) only works for the REST-based services: Cloud Storage, BigQuery, Compute Engine and Dataflow. The Google metadata server is never reached through the proxy. All the triggers support `proxy` as well. `cli.GCloudCLI` does not have a `proxy` property: set the `CLOUDSDK_PROXY_*` environment variables through its `env` property instead.
+
 ## Common properties
 
 Each task allows you to configure the GCP project identifier in the `projectId` property. If not set, the default project identifier will be used (the one returned by `ServiceOptions.getDefaultProjectId()`).

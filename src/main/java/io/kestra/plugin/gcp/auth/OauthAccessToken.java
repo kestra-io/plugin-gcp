@@ -10,6 +10,7 @@ import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.EncryptedString;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -46,9 +47,13 @@ import lombok.experimental.SuperBuilder;
 public class OauthAccessToken extends AbstractTask implements RunnableTask<OauthAccessToken.Output> {
     @Override
     public Output run(RunContext runContext) throws Exception {
-        AccessToken accessToken = this.credentials(runContext)
-            .createScoped(runContext.render(this.scopes).asList(String.class))
-            .refreshAccessToken();
+        var conn = this.gcpConnection(runContext);
+        AccessToken accessToken;
+        try (var scope = GcpClientProxy.scope(conn)) {
+            accessToken = conn.credentials()
+                .createScoped(runContext.render(this.scopes).asList(String.class))
+                .refreshAccessToken();
+        }
 
         var output = AccessTokenOutput.builder()
             .expirationTime(accessToken.getExpirationTime())

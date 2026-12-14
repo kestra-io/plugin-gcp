@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.Map;
 
 import com.google.api.gax.core.FixedCredentialsProvider;
-import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.dataform.v1.DataformClient;
 import com.google.cloud.dataform.v1.DataformSettings;
 
@@ -12,7 +11,9 @@ import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -42,19 +43,18 @@ public abstract class AbstractDataForm extends AbstractTask {
     @PluginProperty(group = "main")
     protected Property<String> repositoryId;
 
-    protected DataformClient dataformClient(RunContext runContext) throws Exception {
-        return createClient(runContext);
+    protected DataformClient dataformClient(RunContext runContext, GcpConnection conn) throws Exception {
+        return createClient(runContext, conn);
     }
 
     /**
      * Creates a DataformClient with the current run context credentials.
      */
-    protected DataformClient createClient(RunContext runContext)
+    protected DataformClient createClient(RunContext runContext, GcpConnection conn)
         throws IOException, IllegalVariableEvaluationException {
 
-        GoogleCredentials credentials = this.credentials(runContext);
-        DataformSettings settings = DataformSettings.newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(credentials))
+        var settings = GcpClientProxy.applyGrpc(DataformSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
             .build();
 

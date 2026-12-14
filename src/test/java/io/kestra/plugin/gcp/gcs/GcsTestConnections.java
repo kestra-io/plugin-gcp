@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import org.mockito.AdditionalAnswers;
 import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import com.google.cloud.NoCredentials;
@@ -16,8 +17,10 @@ import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.AbstractFlociGcpTest;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 /**
  * Supplies Floci clients to real GCS task spies and nested tasks.
@@ -30,6 +33,10 @@ import io.kestra.plugin.gcp.AbstractFlociGcpTest;
 final class GcsTestConnections {
     private GcsTestConnections() {
     }
+
+    // Mockito static mocks are thread-local and cannot be stacked: the first scope opened on a thread owns the
+    // AbstractGcs.storage(...) stub, nested scopes on that thread reuse it.
+    private static final ThreadLocal<Scope> STORAGE_OWNER = new ThreadLocal<>();
 
     static Scope useFloci() {
         return useFloci(AbstractFlociGcpTest.flociEndpoint());
@@ -48,12 +55,21 @@ final class GcsTestConnections {
         private final String endpoint;
         private final java.util.List<MockedConstruction<?>> constructions = new ArrayList<>();
         private final Queue<Storage> clients = new ConcurrentLinkedQueue<>();
+        private MockedStatic<AbstractGcs> storageMock;
         private boolean closed;
 
         private Scope(String endpoint, Class<? extends AbstractGcs>[] nestedTaskTypes) {
             this.endpoint = endpoint;
 
             try {
+                // Trigger and Downloads resolve one GcpConnection per batch and build the Storage through the
+                // static AbstractGcs.storage(...), which the per-instance connection() stub cannot intercept.
+                if (STORAGE_OWNER.get() == null) {
+                    storageMock = Mockito.mockStatic(AbstractGcs.class, Mockito.CALLS_REAL_METHODS);
+                    storageMock.when(() -> AbstractGcs.storage(Mockito.any(RunContext.class), Mockito.any(GcpConnection.class), Mockito.any()))
+                        .thenAnswer(invocation -> flociStorage(invocation.getArgument(0), invocation.getArgument(2)));
+                    STORAGE_OWNER.set(this);
+                }
                 for (Class<? extends AbstractGcs> taskType : nestedTaskTypes) {
                     constructions.add(mockTaskConstruction(taskType));
                 }
@@ -128,10 +144,15 @@ final class GcsTestConnections {
 
         private Storage connection(AbstractGcs task, RunContext runContext)
             throws IOException, IllegalVariableEvaluationException {
+            return flociStorage(runContext, task.getProjectId());
+        }
+
+        private Storage flociStorage(RunContext runContext, Property<String> projectId)
+            throws IllegalVariableEvaluationException {
             Storage storage = StorageOptions.newBuilder()
                 .setHost(endpoint)
                 .setCredentials(NoCredentials.getInstance())
-                .setProjectId(runContext.render(task.getProjectId()).as(String.class).orElse(null))
+                .setProjectId(runContext.render(projectId).as(String.class).orElse(null))
                 .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
                 .build()
                 .getService();
@@ -166,6 +187,15 @@ final class GcsTestConnections {
             closed = true;
 
             RuntimeException failure = null;
+            if (storageMock != null) {
+                STORAGE_OWNER.remove();
+                try {
+                    storageMock.close();
+                } catch (RuntimeException e) {
+                    failure = addFailure(failure, e);
+                }
+                storageMock = null;
+            }
             for (int i = constructions.size() - 1; i >= 0; i--) {
                 try {
                     constructions.get(i).close();

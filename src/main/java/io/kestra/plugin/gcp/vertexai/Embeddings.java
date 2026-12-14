@@ -23,6 +23,7 @@ import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.vertexai.models.TaskType;
 
@@ -230,127 +231,130 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
             ? runContext.render(this.autoTruncate).as(Boolean.class).orElse(true)
             : true;
 
-        var credentials = this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var credentials = conn.credentials();
 
-        if (rProjectId == null) {
-            if (credentials instanceof ServiceAccountCredentials sac) {
-                rProjectId = sac.getProjectId();
-            } else if (credentials.getQuotaProjectId() != null) {
-                rProjectId = credentials.getQuotaProjectId();
-            }
-        }
-
-        if (rProjectId == null) {
-            throw new IllegalArgumentException("Property 'projectId' is required or must be configured in credentials");
-        }
-
-        var credentialsProvider = FixedCredentialsProvider.create(credentials);
-
-        var settings = PredictionServiceSettings.newBuilder()
-            .setEndpoint(rRegion + "-aiplatform.googleapis.com:443")
-            .setCredentialsProvider(credentialsProvider)
-            .build();
-
-        var endpointName = EndpointName.ofProjectLocationPublisherModelName(
-            rProjectId,
-            rRegion,
-            "google",
-            rModelId
-        );
-
-        var instances = new ArrayList<Value>(inputTexts.size());
-        for (var content : inputTexts) {
-            var instanceStruct = Struct.newBuilder();
-            instanceStruct.putFields("content", Value.newBuilder().setStringValue(content).build());
-
-            if (rTaskType != null) {
-                instanceStruct.putFields("task_type", Value.newBuilder().setStringValue(rTaskType.name()).build());
+            if (rProjectId == null) {
+                if (credentials instanceof ServiceAccountCredentials sac) {
+                    rProjectId = sac.getProjectId();
+                } else if (credentials.getQuotaProjectId() != null) {
+                    rProjectId = credentials.getQuotaProjectId();
+                }
             }
 
-            if (rTitle != null) {
-                instanceStruct.putFields("title", Value.newBuilder().setStringValue(rTitle).build());
+            if (rProjectId == null) {
+                throw new IllegalArgumentException("Property 'projectId' is required or must be configured in credentials");
             }
 
-            instances.add(Value.newBuilder().setStructValue(instanceStruct.build()).build());
-        }
+            var credentialsProvider = FixedCredentialsProvider.create(credentials);
 
-        Value parametersValue;
-        if (rOutputDimensionality != null || !rAutoTruncate) {
-            var paramsStruct = Struct.newBuilder();
-            if (rOutputDimensionality != null) {
-                paramsStruct.putFields("outputDimensionality", Value.newBuilder().setNumberValue(rOutputDimensionality).build());
-            }
-            if (!rAutoTruncate) {
-                paramsStruct.putFields("autoTruncate", Value.newBuilder().setBoolValue(false).build());
-            }
-            parametersValue = Value.newBuilder().setStructValue(paramsStruct.build()).build();
-        } else {
-            parametersValue = Value.newBuilder().setNullValue(NullValue.NULL_VALUE).build();
-        }
+            var settings = GcpClientProxy.applyGrpc(PredictionServiceSettings.newBuilder(), conn)
+                .setEndpoint(rRegion + "-aiplatform.googleapis.com:443")
+                .setCredentialsProvider(credentialsProvider)
+                .build();
 
-        var predictRequest = PredictRequest.newBuilder()
-            .setEndpoint(endpointName.toString())
-            .addAllInstances(instances)
-            .setParameters(parametersValue)
-            .build();
+            var endpointName = EndpointName.ofProjectLocationPublisherModelName(
+                rProjectId,
+                rRegion,
+                "google",
+                rModelId
+            );
 
-        runContext.logger().debug("Sending embeddings request to Vertex AI for {} instances with model '{}'", instances.size(), rModelId);
+            var instances = new ArrayList<Value>(inputTexts.size());
+            for (var content : inputTexts) {
+                var instanceStruct = Struct.newBuilder();
+                instanceStruct.putFields("content", Value.newBuilder().setStringValue(content).build());
 
-        var response = executePrediction(settings, predictRequest);
-
-        var allEmbeddings = new ArrayList<List<Double>>(response.getPredictionsCount());
-        var totalTokens = 0L;
-
-        for (var prediction : response.getPredictionsList()) {
-            if (!prediction.hasStructValue()) {
-                continue;
-            }
-            var predStruct = prediction.getStructValue();
-            var embeddingsField = predStruct.getFieldsOrDefault("embeddings", Value.getDefaultInstance());
-
-            if (embeddingsField.hasStructValue()) {
-                var embStruct = embeddingsField.getStructValue();
-                var valuesField = embStruct.getFieldsOrDefault("values", Value.getDefaultInstance());
-
-                if (valuesField.hasListValue()) {
-                    var vector = valuesField.getListValue().getValuesList().stream()
-                        .map(Value::getNumberValue)
-                        .toList();
-                    allEmbeddings.add(vector);
+                if (rTaskType != null) {
+                    instanceStruct.putFields("task_type", Value.newBuilder().setStringValue(rTaskType.name()).build());
                 }
 
-                var statsField = embStruct.getFieldsOrDefault("statistics", Value.getDefaultInstance());
-                if (statsField.hasStructValue()) {
-                    var tokenCountField = statsField.getStructValue().getFieldsOrDefault("token_count", Value.getDefaultInstance());
-                    if (tokenCountField.hasNumberValue()) {
-                        totalTokens += (long) tokenCountField.getNumberValue();
+                if (rTitle != null) {
+                    instanceStruct.putFields("title", Value.newBuilder().setStringValue(rTitle).build());
+                }
+
+                instances.add(Value.newBuilder().setStructValue(instanceStruct.build()).build());
+            }
+
+            Value parametersValue;
+            if (rOutputDimensionality != null || !rAutoTruncate) {
+                var paramsStruct = Struct.newBuilder();
+                if (rOutputDimensionality != null) {
+                    paramsStruct.putFields("outputDimensionality", Value.newBuilder().setNumberValue(rOutputDimensionality).build());
+                }
+                if (!rAutoTruncate) {
+                    paramsStruct.putFields("autoTruncate", Value.newBuilder().setBoolValue(false).build());
+                }
+                parametersValue = Value.newBuilder().setStructValue(paramsStruct.build()).build();
+            } else {
+                parametersValue = Value.newBuilder().setNullValue(NullValue.NULL_VALUE).build();
+            }
+
+            var predictRequest = PredictRequest.newBuilder()
+                .setEndpoint(endpointName.toString())
+                .addAllInstances(instances)
+                .setParameters(parametersValue)
+                .build();
+
+            runContext.logger().debug("Sending embeddings request to Vertex AI for {} instances with model '{}'", instances.size(), rModelId);
+
+            var response = executePrediction(settings, predictRequest);
+
+            var allEmbeddings = new ArrayList<List<Double>>(response.getPredictionsCount());
+            var totalTokens = 0L;
+
+            for (var prediction : response.getPredictionsList()) {
+                if (!prediction.hasStructValue()) {
+                    continue;
+                }
+                var predStruct = prediction.getStructValue();
+                var embeddingsField = predStruct.getFieldsOrDefault("embeddings", Value.getDefaultInstance());
+
+                if (embeddingsField.hasStructValue()) {
+                    var embStruct = embeddingsField.getStructValue();
+                    var valuesField = embStruct.getFieldsOrDefault("values", Value.getDefaultInstance());
+
+                    if (valuesField.hasListValue()) {
+                        var vector = valuesField.getListValue().getValuesList().stream()
+                            .map(Value::getNumberValue)
+                            .toList();
+                        allEmbeddings.add(vector);
+                    }
+
+                    var statsField = embStruct.getFieldsOrDefault("statistics", Value.getDefaultInstance());
+                    if (statsField.hasStructValue()) {
+                        var tokenCountField = statsField.getStructValue().getFieldsOrDefault("token_count", Value.getDefaultInstance());
+                        if (tokenCountField.hasNumberValue()) {
+                            totalTokens += (long) tokenCountField.getNumberValue();
+                        }
                     }
                 }
             }
+
+            if (allEmbeddings.size() != inputTexts.size()) {
+                throw new IllegalStateException(String.format(
+                    "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
+                    allEmbeddings.size(),
+                    inputTexts.size()
+                ));
+            }
+
+            runContext.metric(Counter.of("embeddings.count", allEmbeddings.size()));
+            if (totalTokens > 0) {
+                runContext.metric(Counter.of("token.count", totalTokens));
+            }
+
+            var singleEmbedding = (hasSingleText && !allEmbeddings.isEmpty()) ? allEmbeddings.getFirst() : null;
+            var dimension = !allEmbeddings.isEmpty() ? allEmbeddings.getFirst().size() : 0;
+
+            return Output.builder()
+                .embeddings(allEmbeddings)
+                .embedding(singleEmbedding)
+                .count(allEmbeddings.size())
+                .dimension(dimension)
+                .build();
         }
-
-        if (allEmbeddings.size() != inputTexts.size()) {
-            throw new IllegalStateException(String.format(
-                "Vertex AI returned %d embeddings for %d input texts. Expected 1:1 correspondence.",
-                allEmbeddings.size(),
-                inputTexts.size()
-            ));
-        }
-
-        runContext.metric(Counter.of("embeddings.count", allEmbeddings.size()));
-        if (totalTokens > 0) {
-            runContext.metric(Counter.of("token.count", totalTokens));
-        }
-
-        var singleEmbedding = (hasSingleText && !allEmbeddings.isEmpty()) ? allEmbeddings.getFirst() : null;
-        var dimension = !allEmbeddings.isEmpty() ? allEmbeddings.getFirst().size() : 0;
-
-        return Output.builder()
-            .embeddings(allEmbeddings)
-            .embedding(singleEmbedding)
-            .count(allEmbeddings.size())
-            .dimension(dimension)
-            .build();
     }
 
     PredictResponse executePrediction(PredictionServiceSettings settings, PredictRequest predictRequest) throws Exception {

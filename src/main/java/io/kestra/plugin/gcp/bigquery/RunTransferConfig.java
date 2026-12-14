@@ -35,6 +35,7 @@ import io.kestra.core.queues.QueueException;
 import io.kestra.core.runners.AssetEmit;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.utils.Await;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -153,7 +154,8 @@ public class RunTransferConfig extends AbstractDataTransfer implements RunnableT
 
     @Override
     public Output run(RunContext runContext) throws Exception {
-        try (DataTransferServiceClient client = this.connection(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.connection(runContext, conn)) {
             return run(runContext, client);
         }
     }
