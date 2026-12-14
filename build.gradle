@@ -77,6 +77,7 @@ dependencies {
 
     // Shared kernel: GcpInterface / CredentialService / AbstractTask
     api 'io.kestra.plugin:plugin-gcp-lib:1.1.4'
+    api 'io.kestra.plugin:plugin-cloud-providers-lib:1.0.0-SNAPSHOT'
 
     // Google libraries are managed by the the Kestra Platform so they are aligned on all plugins
     api 'com.google.cloud:google-cloud-storage'
@@ -97,6 +98,7 @@ dependencies {
     api 'com.google.cloud:google-cloud-compute'
     api 'com.google.cloud:google-cloud-billing'
     api 'com.google.cloud:google-cloud-billingbudgets'
+    api 'com.google.cloud:google-cloud-asset'
 }
 
 

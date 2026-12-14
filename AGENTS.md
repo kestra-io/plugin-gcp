@@ -105,6 +105,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `io.kestra.plugin.gcp.rcs.SendFile`
 - `io.kestra.plugin.gcp.rcs.SendMessage`
 - `io.kestra.plugin.gcp.rcs.SendRichCard`
+- `io.kestra.plugin.gcp.resource.Fetch`
 - `io.kestra.plugin.gcp.vertexai.ChatCompletion`
 - `io.kestra.plugin.gcp.vertexai.CustomJob`
 - `io.kestra.plugin.gcp.vertexai.Embeddings`

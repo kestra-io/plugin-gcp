@@ -1,0 +1,8 @@
+group: io.kestra.plugin.gcp.resource
+name: "resource"
+title: "Google Cloud Resource"
+description: "Inventory the resources of a Google Cloud project, folder or organization with Cloud Asset Inventory."
+body: "Use `Fetch` to write one record per resource to internal storage, in the same format as the AWS and Azure resource inventory tasks. Authentication reuses the common Google Cloud properties."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
