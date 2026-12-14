@@ -158,7 +158,7 @@ public class BillingExportQuery extends AbstractBilling implements RunnableTask<
             } catch (DateTimeParseException e2) {
                 throw new IllegalArgumentException(
                     "Invalid date format for property '" + propertyName + "': '" + input +
-                    "'. Expected ISO-8601 Date (YYYY-MM-DD) or Timestamp (YYYY-MM-DDTHH:mm:ssZ)"
+                        "'. Expected ISO-8601 Date (YYYY-MM-DD) or Timestamp (YYYY-MM-DDTHH:mm:ssZ)"
                 );
             }
         }
@@ -186,8 +186,7 @@ public class BillingExportQuery extends AbstractBilling implements RunnableTask<
         String dateTo,
         List<String> groupBy,
         String filter,
-        boolean includeCredits
-    ) {
+        boolean includeCredits) {
         var cleanTable = validateAndFormatTable(exportTable);
         var canonicalDateFrom = parseCanonicalTimestamp(dateFrom, "dateFrom");
 
@@ -280,6 +279,7 @@ public class BillingExportQuery extends AbstractBilling implements RunnableTask<
             .type(Query.class.getName())
             .projectId(this.getProjectId())
             .serviceAccount(this.getServiceAccount())
+            .proxy(this.getProxy())
             .impersonatedServiceAccount(this.getImpersonatedServiceAccount())
             .scopes(this.getScopes())
             .sql(Property.ofValue(generatedSql))

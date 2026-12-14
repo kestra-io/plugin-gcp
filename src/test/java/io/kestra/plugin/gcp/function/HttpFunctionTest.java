@@ -91,7 +91,7 @@ class HttpFunctionTest {
     void shouldMintIdTokenThroughImpersonatedServiceAccountWhenCredentialsAreExternalAccount() throws Exception {
         GoogleCredentials credentials = externalAccountCredentials("unit-test@my-project.iam.gserviceaccount.com");
 
-        IdTokenProvider provider = HttpFunction.idTokenProvider(credentials, List.of("https://www.googleapis.com/auth/cloud-platform"));
+        IdTokenProvider provider = HttpFunction.idTokenProvider(credentials, List.of("https://www.googleapis.com/auth/cloud-platform"), null);
 
         assertThat(provider, instanceOf(ImpersonatedCredentials.class));
         assertThat(((ImpersonatedCredentials) provider).getAccount(), is("unit-test@my-project.iam.gserviceaccount.com"));
@@ -102,7 +102,7 @@ class HttpFunctionTest {
         GoogleCredentials credentials = externalAccountCredentials(null);
         List<String> scopes = List.of("https://www.googleapis.com/auth/cloud-platform");
 
-        assertThrows(IllegalArgumentException.class, () -> HttpFunction.idTokenProvider(credentials, scopes));
+        assertThrows(IllegalArgumentException.class, () -> HttpFunction.idTokenProvider(credentials, scopes, null));
     }
 
     private static GoogleCredentials externalAccountCredentials(String serviceAccount) throws Exception {
@@ -122,7 +122,7 @@ class HttpFunctionTest {
 
     private Duration readIdleTimeout(HttpFunction task, Map<String, Object> variables) throws Exception {
         RunContext runContext = runContextFactory.of(variables);
-        HttpConfiguration configuration = task.httpConfiguration(runContext);
+        HttpConfiguration configuration = task.httpConfiguration(runContext, null);
 
         return runContext.render(configuration.getTimeout().getReadIdleTimeout()).as(Duration.class).orElseThrow();
     }

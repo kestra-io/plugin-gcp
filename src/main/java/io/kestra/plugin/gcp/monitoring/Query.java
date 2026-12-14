@@ -8,22 +8,22 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.google.cloud.monitoring.v3.MetricServiceClient;
 import com.google.monitoring.v3.*;
 import com.google.protobuf.Timestamp;
 import com.google.protobuf.util.JsonFormat;
 
 import io.kestra.core.models.annotations.*;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @SuperBuilder
 @ToString
@@ -73,7 +73,8 @@ public class Query extends AbstractMonitoringTask implements RunnableTask<Query.
     public Output run(RunContext runContext) throws Exception {
         var rFilter = runContext.render(this.filter).as(String.class).orElseThrow();
 
-        try (MetricServiceClient client = this.connection(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.connection(conn)) {
             var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
 
             var rWindow = runContext.render(this.window)

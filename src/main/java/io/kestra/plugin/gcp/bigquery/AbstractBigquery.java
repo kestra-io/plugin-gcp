@@ -13,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.bigquery.*;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
@@ -23,7 +22,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.retrys.AbstractRetry;
 import io.kestra.core.models.tasks.retrys.Exponential;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import dev.failsafe.Failsafe;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -161,8 +162,10 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
         }
 
         var lastCancelledJobId = this.lastCancelledJobId.get();
-        if (jobId.equals(lastCancelledJobId)
-            || !this.lastCancelledJobId.compareAndSet(lastCancelledJobId, jobId)) {
+        if (
+            jobId.equals(lastCancelledJobId)
+                || !this.lastCancelledJobId.compareAndSet(lastCancelledJobId, jobId)
+        ) {
             return;
         }
 
@@ -179,22 +182,24 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
     }
 
     BigQuery connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        GoogleCredentials credentials = this.credentials(runContext);
+        var conn = this.gcpConnection(runContext);
         String projectId = runContext.render(this.projectId).as(String.class).orElse(null);
         String location = runContext.render(this.location).as(String.class).orElse(null);
 
-        return connection(runContext, credentials, projectId, location);
+        return connection(runContext, conn, projectId, location);
     }
 
-    protected static BigQuery connection(RunContext runContext, GoogleCredentials googleCredentials, String projectId, String location) throws IllegalVariableEvaluationException {
-        return BigQueryOptions
+    protected static BigQuery connection(RunContext runContext, GcpConnection conn, String projectId, String location) throws IllegalVariableEvaluationException {
+        var options = BigQueryOptions
             .newBuilder()
-            .setCredentials(googleCredentials)
+            .setCredentials(conn.credentials())
             .setProjectId(projectId)
             .setLocation(location)
-            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
-            .build()
-            .getService();
+            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()));
+        if (GcpClientProxy.hasProxy(conn)) {
+            options.setTransportOptions(GcpClientProxy.httpTransportOptions(conn));
+        }
+        return options.build().getService();
     }
 
     protected static Exponential defaultRetry() {
@@ -424,11 +429,15 @@ abstract public class AbstractBigquery extends AbstractTask implements WorkerJob
             logger.warn("Failed to cancel BigQuery job '{}' after the wait timed out", job.getJobId(), e);
         }
 
-        return new BigQueryException(List.of(new BigQueryError(
-            "timeout",
-            null,
-            "Timed out after " + JOB_WAIT_TIMEOUT + " waiting for job '" + job.getJobId() + "' to complete; the job was cancelled"
-        )));
+        return new BigQueryException(
+            List.of(
+                new BigQueryError(
+                    "timeout",
+                    null,
+                    "Timed out after " + JOB_WAIT_TIMEOUT + " waiting for job '" + job.getJobId() + "' to complete; the job was cancelled"
+                )
+            )
+        );
     }
 
     /** The client wraps an interrupt in a BigQueryException carrying no error list, so match on the cause chain. */

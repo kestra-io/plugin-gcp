@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 
+import com.google.auth.http.HttpTransportFactory;
 import com.google.auth.oauth2.ExternalAccountCredentials;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.IdTokenCredentials;
@@ -28,7 +29,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -98,8 +101,15 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
 
     @Override
     public Output run(RunContext runContext) throws Exception {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            return this.invoke(runContext, conn);
+        }
+    }
+
+    private Output invoke(RunContext runContext, GcpConnection conn) throws Exception {
         IdTokenCredentials idTokenCredentials = IdTokenCredentials.newBuilder()
-            .setIdTokenProvider(idTokenProvider(this.credentials(runContext), runContext.render(this.scopes).asList(String.class)))
+            .setIdTokenProvider(idTokenProvider(conn.credentials(), runContext.render(this.scopes).asList(String.class), conn.transportFactory()))
             .setTargetAudience(runContext.render(this.url).as(String.class).orElseThrow())
             .build();
         String token = idTokenCredentials.refreshAccessToken().getTokenValue();
@@ -110,7 +120,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
 
         Logger logger = runContext.logger();
 
-        try (var client = new HttpClient(runContext, this.httpConfiguration(runContext))) {
+        try (var client = new HttpClient(runContext, this.httpConfiguration(runContext, conn))) {
             HttpRequest.HttpRequestBuilder requestBuilder = HttpRequest.builder()
                 .uri(new URI(rUrl))
                 .method(rMethod)
@@ -150,7 +160,7 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
         }
     }
 
-    HttpConfiguration httpConfiguration(RunContext runContext) throws IllegalVariableEvaluationException {
+    HttpConfiguration httpConfiguration(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException {
         Duration rMaxDuration = runContext.render(this.maxDuration).as(Duration.class).orElse(DEFAULT_MAX_DURATION);
 
         return HttpConfiguration.builder()
@@ -159,11 +169,11 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
                     .readIdleTimeout(Property.ofValue(rMaxDuration))
                     .build()
             )
+            .proxy(GcpClientProxy.proxyConfiguration(conn))
             .build();
     }
 
-
-    static IdTokenProvider idTokenProvider(GoogleCredentials credentials, List<String> scopes) {
+    static IdTokenProvider idTokenProvider(GoogleCredentials credentials, List<String> scopes, HttpTransportFactory transportFactory) {
         GoogleCredentials scoped = credentials.createScoped(scopes);
 
         if (scoped instanceof ExternalAccountCredentials externalAccount) {
@@ -172,7 +182,10 @@ public class HttpFunction extends AbstractTask implements RunnableTask<HttpFunct
                 throw new IllegalArgumentException("Cannot mint an ID token from external account credentials that do not impersonate a service account.");
             }
             // An external account cannot mint ID tokens itself, only through the service account it impersonates.
-            return ImpersonatedCredentials.create(externalAccount, serviceAccount, null, scopes, 0);
+            // Without the proxy transport the generateIdToken call would leave directly, bypassing the proxy.
+            return transportFactory == null
+                ? ImpersonatedCredentials.create(externalAccount, serviceAccount, null, scopes, 0)
+                : ImpersonatedCredentials.create(externalAccount, serviceAccount, null, scopes, 0, transportFactory);
         }
 
         if (scoped instanceof IdTokenProvider provider) {

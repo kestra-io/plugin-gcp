@@ -1,15 +1,14 @@
 package io.kestra.plugin.gcp.spanner;
 
 import java.io.BufferedOutputStream;
-import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashMap;
 
 import com.google.cloud.spanner.*;
 
@@ -21,6 +20,8 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.plugin.gcp.GcpClientProxy;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -95,7 +96,8 @@ public class Query extends AbstractSpanner implements RunnableTask<Query.Output>
         var statement = stmtBuilder.build();
         var outputBuilder = Output.builder();
 
-        try (var spanner = this.spannerClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var spanner = this.spannerClient(runContext, conn)) {
             var dbClient = spanner.getDatabaseClient(this.databaseId(runContext));
             try (var resultSet = dbClient.singleUse().executeQuery(statement)) {
                 if (FetchType.STORE.equals(rFetchType)) {

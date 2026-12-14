@@ -39,7 +39,9 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -140,11 +142,13 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
         // reader
         URI from = new URI(runContext.render(this.from).as(String.class).orElseThrow());
 
+        var conn = this.gcpConnection(runContext);
         try (
-            BigQueryWriteClient connection = this.connection(runContext);
+            var scope = GcpClientProxy.scope(conn);
+            var connection = this.connection(runContext, conn);
             InputStream inputStream = new BufferedInputStream(runContext.storage().getFile(from), FileSerde.BUFFER_SIZE)
         ) {
-            try (JsonStreamWriter writer = this.jsonStreamWriter(runContext, parentTable, connection).build()) {
+            try (JsonStreamWriter writer = this.jsonStreamWriter(runContext, conn, parentTable, connection).build()) {
                 Semaphore inFlight = new Semaphore(MAX_IN_FLIGHT_APPENDS);
                 AtomicReference<Throwable> appendError = new AtomicReference<>();
 
@@ -312,10 +316,9 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
         }
     }
 
-    private BigQueryWriteClient connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        BigQueryWriteSettings bigQueryWriteSettings = BigQueryWriteSettings
-            .newBuilder()
-            .setCredentialsProvider(FixedCredentialsProvider.create(this.credentials(runContext)))
+    private BigQueryWriteClient connection(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
+        var bigQueryWriteSettings = GcpClientProxy.applyGrpc(BigQueryWriteSettings.newBuilder(), conn)
+            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
             .setQuotaProjectId(runContext.render(this.projectId).as(String.class).orElse(null))
             .build();
 
@@ -330,12 +333,13 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
         };
     }
 
-    private JsonStreamWriter.Builder jsonStreamWriter(RunContext runContext, TableName parentTable, BigQueryWriteClient client) throws IllegalVariableEvaluationException, IOException {
+    private JsonStreamWriter.Builder jsonStreamWriter(RunContext runContext, GcpConnection conn, TableName parentTable, BigQueryWriteClient client)
+        throws IllegalVariableEvaluationException, IOException {
         if (runContext.render(this.writeStreamType).as(WriteStreamType.class).orElseThrow() == WriteStreamType.DEFAULT) {
             // Write to the default stream: https://cloud.google.com/bigquery/docs/write-api#write_to_the_default_stream
             BigQuery bigQuery = AbstractBigquery.connection(
                 runContext,
-                this.credentials(runContext),
+                conn,
                 runContext.render(this.projectId).as(String.class).orElse(null),
                 runContext.render(this.location).as(String.class).orElse(null)
             );
@@ -356,7 +360,10 @@ public class StorageWrite extends AbstractTask implements RunnableTask<StorageWr
 
             TableSchema tableSchema = BigQueryToBigQueryStorageSchemaConverter.convertTableSchema(schema);
 
-            return JsonStreamWriter.newBuilder(parentTable.toString(), tableSchema);
+            // Without a client the writer opens its own channel, which would bypass the proxy.
+            return GcpClientProxy.hasProxy(conn)
+                ? JsonStreamWriter.newBuilder(parentTable.toString(), tableSchema, client)
+                : JsonStreamWriter.newBuilder(parentTable.toString(), tableSchema);
         } else {
             // Write to a stream in pending mode: https://cloud.google.com/bigquery/docs/write-api#write_to_a_stream_in_pending_mode
             // Write to a stream in committed mode : https://cloud.google.com/bigquery/docs/write-api#write_to_a_stream_in_committed_mode

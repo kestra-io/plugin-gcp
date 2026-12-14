@@ -11,7 +11,9 @@ import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -42,14 +44,16 @@ abstract class AbstractFirestore extends AbstractTask {
     @PluginProperty(group = "advanced")
     protected Property<String> databaseId = Property.ofValue("(default)");
 
-    Firestore connection(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        return FirestoreOptions.newBuilder()
-            .setCredentials(this.credentials(runContext))
+    Firestore connection(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
+        var options = FirestoreOptions.newBuilder()
+            .setCredentials(conn.credentials())
             .setProjectId(runContext.render(projectId).as(String.class).orElse(null))
             .setDatabaseId(runContext.render(databaseId).as(String.class).orElse("(default)"))
-            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()))
-            .build()
-            .getService();
+            .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()));
+        if (GcpClientProxy.hasProxy(conn)) {
+            options.setChannelProvider(GcpClientProxy.grpc(FirestoreOptions.getDefaultTransportChannelProviderBuilder().build(), conn));
+        }
+        return options.build().getService();
     }
 
     CollectionReference collection(RunContext runContext, Firestore firestore) throws IllegalVariableEvaluationException {

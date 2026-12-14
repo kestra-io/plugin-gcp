@@ -8,6 +8,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -71,32 +72,34 @@ public class Stop extends AbstractComputeTask implements RunnableTask<AbstractCo
     public Output run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
 
-        this.credentials(runContext);
-        var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
-        var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
-        var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
-        var rWaitUntilStopped = runContext.render(this.waitUntilStopped).as(Boolean.class).orElse(true);
-        var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var rProjectId = runContext.render(this.projectId).as(String.class).orElseThrow();
+            var rZone = runContext.render(this.zone).as(String.class).orElseThrow();
+            var rInstanceName = runContext.render(this.instanceName).as(String.class).orElseThrow();
+            var rWaitUntilStopped = runContext.render(this.waitUntilStopped).as(Boolean.class).orElse(true);
+            var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
 
-        logger.info("Stopping Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
+            logger.info("Stopping Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-        try (var client = this.instancesClient(runContext)) {
-            var operationFuture = client.stopAsync(rProjectId, rZone, rInstanceName);
+            try (var client = this.instancesClient(conn)) {
+                var operationFuture = client.stopAsync(rProjectId, rZone, rInstanceName);
 
-            if (!rWaitUntilStopped) {
-                // not waiting, so skip the GET (it'd just show the old status).
-                return AbstractComputeTask.Output.builder()
-                    .instanceName(rInstanceName)
-                    .status("STOPPING")
-                    .build();
+                if (!rWaitUntilStopped) {
+                    // not waiting, so skip the GET (it'd just show the old status).
+                    return AbstractComputeTask.Output.builder()
+                        .instanceName(rInstanceName)
+                        .status("STOPPING")
+                        .build();
+                }
+
+                this.awaitOperation(operationFuture, rTimeout, rInstanceName, "stop");
+
+                var instance = client.get(rProjectId, rZone, rInstanceName);
+                logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
+
+                return this.instanceOutput(instance);
             }
-
-            this.awaitOperation(operationFuture, rTimeout, rInstanceName, "stop");
-
-            var instance = client.get(rProjectId, rZone, rInstanceName);
-            logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
-
-            return this.instanceOutput(instance);
         }
     }
 }

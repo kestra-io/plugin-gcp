@@ -72,6 +72,29 @@ import lombok.experimental.SuperBuilder;
                     from: "{{ outputs.data.uri }}"
                     to: gs://kestra-demo/data.csv
                 """
+        ),
+        @Example(
+            full = true,
+            title = "Upload a file through an authenticated HTTP proxy",
+            code = """
+                id: gcs_upload_through_proxy
+                namespace: company.team
+
+                inputs:
+                  - id: file
+                    type: FILE
+
+                tasks:
+                  - id: upload
+                    type: io.kestra.plugin.gcp.gcs.Upload
+                    from: "{{ inputs.file }}"
+                    to: "gs://my_bucket/dir/file.csv"
+                    proxy:
+                      address: proxy.example.com
+                      port: 3128
+                      username: kestra
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     },
     metrics = {
@@ -192,8 +215,10 @@ public class Upload extends AbstractGcs implements RunnableTask<Upload.Output> {
         MessageDigest md5Digest = computeLocally ? MessageDigest.getInstance("MD5") : null;
         CRC32C crc32c = computeLocally ? new CRC32C() : null;
 
-        try (InputStream rawData = runContext.storage().getFile(from);
-             InputStream data = computeLocally ? new DigestInputStream(rawData, md5Digest) : rawData) {
+        try (
+            InputStream rawData = runContext.storage().getFile(from);
+            InputStream data = computeLocally ? new DigestInputStream(rawData, md5Digest) : rawData
+        ) {
             long size = 0;
             try (WriteChannel writer = connection.writer(destination)) {
                 byte[] buffer = new byte[10_240];
@@ -247,8 +272,7 @@ public class Upload extends AbstractGcs implements RunnableTask<Upload.Output> {
         boolean rValidateChecksum,
         Storage connection,
         BlobId blobId,
-        Logger logger
-    ) {
+        Logger logger) {
         if (rExpectedMd5 != null && !rExpectedMd5.equals(computedMd5)) {
             throw new IllegalStateException(
                 "Source MD5 mismatch: expected=" + rExpectedMd5 + ", computed=" + computedMd5

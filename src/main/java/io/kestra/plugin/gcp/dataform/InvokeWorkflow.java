@@ -17,6 +17,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -156,7 +157,8 @@ public class InvokeWorkflow extends AbstractDataForm implements RunnableTask<Inv
             throw new InterruptedException("Task was killed/stopped before execution");
         }
 
-        try (DataformClient client = this.dataformClient(runContext)) {
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var client = this.dataformClient(runContext, conn)) {
             String parent = buildRepositoryPath(runContext);
 
             // Render the config ID

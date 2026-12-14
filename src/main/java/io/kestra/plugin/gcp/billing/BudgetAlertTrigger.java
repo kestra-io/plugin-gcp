@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.type.TypeReference;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -23,6 +24,7 @@ import io.kestra.core.serializers.FileSerde;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVMetadata;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.billing.models.BudgetAlert;
 import io.kestra.plugin.gcp.pubsub.Consume;
 import io.kestra.plugin.gcp.pubsub.PubSubConnectionInterface;
@@ -76,6 +78,12 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class BudgetAlertTrigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<BudgetAlertTrigger.Output>, PubSubConnectionInterface {
+
+    @Schema(title = GcpClientProxy.PROXY_TITLE, description = GcpClientProxy.PROXY_DESCRIPTION)
+    @PluginProperty(group = "connection")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ProxyConfiguration proxy;
 
     @Schema(title = "The GCP project ID")
     @PluginProperty(group = "connection")
@@ -182,7 +190,8 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
 
         try {
             var mapper = JacksonMapper.ofJson();
-            var map = mapper.readValue(payload, new TypeReference<Map<String, Object>>() {});
+            var map = mapper.readValue(payload, new TypeReference<Map<String, Object>>() {
+            });
 
             var budgetDisplayName = (String) map.get("budgetDisplayName");
             var costAmount = map.get("costAmount") != null ? Double.parseDouble(map.get("costAmount").toString()) : 0.0;
@@ -240,6 +249,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
             .maxRecords(this.getMaxRecords())
             .maxDuration(this.getMaxDuration())
             .serdeType(Property.ofValue(SerdeType.STRING))
+            .proxy(this.proxy)
             .build();
 
         this.trackTask(consume);
@@ -282,8 +292,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         URI fileUri,
         Double thresholdRatio,
         Double thresholdAmount,
-        Logger logger
-    ) throws Exception {
+        Logger logger) throws Exception {
         var matched = new ArrayList<BudgetAlert>();
         try (var is = runContext.storage().getFile(fileUri)) {
             var messages = FileSerde.readAll(is, Message.class).collectList().block();
@@ -326,8 +335,7 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         BudgetAlert alert,
         Double thresholdRatio,
         Double thresholdAmount,
-        Logger logger
-    ) {
+        Logger logger) {
         var hasConfiguredThreshold = thresholdRatio != null || thresholdAmount != null;
         if (!hasConfiguredThreshold && alert.getAlertThresholdExceeded() == null) {
             logger.debug(
@@ -441,4 +449,3 @@ public class BudgetAlertTrigger extends AbstractTrigger implements PollingTrigge
         private final List<BudgetAlert> budgetAlerts;
     }
 }
-

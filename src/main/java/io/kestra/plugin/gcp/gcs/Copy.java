@@ -11,6 +11,7 @@ import com.google.cloud.storage.Storage;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
@@ -19,7 +20,6 @@ import io.kestra.core.runners.RunContext;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @SuperBuilder
 @ToString
@@ -82,8 +82,10 @@ public class Copy extends AbstractGcs implements RunnableTask<Copy.Output> {
 
     @Override
     public Copy.Output run(RunContext runContext) throws Exception {
-        Storage connection = this.connection(runContext);
+        return this.run(runContext, this.connection(runContext));
+    }
 
+    Output run(RunContext runContext, Storage connection) throws Exception {
         Logger logger = runContext.logger();
         URI from = encode(runContext, runContext.render(this.from).as(String.class).orElse(null));
         URI to = encode(runContext, runContext.render(this.to).as(String.class).orElse(null));

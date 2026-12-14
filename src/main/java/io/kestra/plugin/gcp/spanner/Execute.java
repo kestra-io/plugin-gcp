@@ -3,9 +3,7 @@ package io.kestra.plugin.gcp.spanner;
 import java.util.List;
 import java.util.Map;
 
-import com.google.api.gax.longrunning.OperationFuture;
 import com.google.cloud.spanner.*;
-import com.google.spanner.admin.database.v1.UpdateDatabaseDdlMetadata;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -13,6 +11,8 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -70,7 +70,8 @@ public class Execute extends AbstractSpanner implements RunnableTask<Execute.Out
 
         var affectedRows = 0L;
 
-        try (var spanner = this.spannerClient(runContext)) {
+        var conn = this.connection(runContext);
+        try (var scope = GcpClientProxy.scope(conn); var spanner = this.spannerClient(runContext, conn)) {
             if (rIsDdl) {
                 var adminClient = spanner.getDatabaseAdminClient();
                 var dbId = this.databaseId(runContext);
@@ -83,7 +84,8 @@ public class Execute extends AbstractSpanner implements RunnableTask<Execute.Out
                 op.get();
             } else {
                 var dbClient = spanner.getDatabaseClient(this.databaseId(runContext));
-                affectedRows = dbClient.readWriteTransaction().run(transaction -> {
+                affectedRows = dbClient.readWriteTransaction().run(transaction ->
+                {
                     var stmtBuilder = Statement.newBuilder(rSql);
                     if (this.parameters != null) {
                         var rParams = runContext.render(this.parameters).asMap(String.class, Object.class);
