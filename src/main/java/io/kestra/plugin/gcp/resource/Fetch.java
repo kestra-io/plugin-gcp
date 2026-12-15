@@ -13,6 +13,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.StatusCode;
@@ -56,7 +58,6 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
 @SuperBuilder
 @ToString
@@ -68,21 +69,10 @@ import reactor.core.publisher.Mono;
     description = """
         Lists the resources of a project, folder or organization with the Cloud Asset Inventory `searchAllResources` API and writes one Ion record per resource to internal storage.
 
-        The caller needs the `cloudasset.assets.searchAllResources` permission on the scope, and the Cloud Asset API must be enabled on the project used for quota. \
-        When `projectId` is set, it is the quota project, and the caller also needs `serviceusage.services.use` on it.
+        The caller needs `cloudasset.assets.searchAllResources` on the scope and the Cloud Asset API enabled on the quota project. When `projectId` is set, it is the quota project and the caller also needs `serviceusage.services.use` on it.
 
-        Each record follows the provider-neutral resource format shared with the AWS and Azure `Fetch` tasks:
-        - `id`: full resource name, such as `//storage.googleapis.com/my-bucket`.
-        - `type`: asset type, such as `storage.googleapis.com/Bucket`.
-        - `account`: the project ID, such as `my-project`, read from the project rows of the scope with one extra search. When the caller cannot see the project, the project number the API returns (`123456789012`).
-        - `region`: the resource location, null for `global` resources.
-        - `properties`: raw attributes to build dependencies between resources: `additionalAttributes`, `parentFullResourceName`, `parentAssetType`, `project`, `folders`, `organization`, `state`, `description`, `kmsKeys`, `networkTags`, `updateTime`, `relationships` and `versionedResources`. Unset attributes are left out.
-
-        Exact `includeTypes` (without `*` or `?`) are sent to the API as `assetTypes`, and an asset type the API does not know fails the search. When any type is a glob, every type is fetched and filtered by the task.
-
-        Default resources are the `default` VPC network and its per-region `default` subnetworks, its `default-allow-icmp`, `default-allow-internal`, `default-allow-rdp` and `default-allow-ssh` firewall rules, the `default-route-*` routes, and the Compute Engine (`<project-number>-compute@developer.gserviceaccount.com`) and App Engine (`<project-id>@appspot.gserviceaccount.com`) default service accounts.
-
-        A page request that fails with `UNAVAILABLE`, `RESOURCE_EXHAUSTED` or `DEADLINE_EXCEEDED` is retried with backoff for up to 5 minutes."""
+        `account` is the project ID, or the project number when the project cannot be read. `region` is null for global resources, a zone is written as its region with the zone kept in `properties.zone`, and multi-regions such as `US` are kept as is. \
+        Exact `includeTypes` are sent to the API, globs are applied by the task. Default resources are the `default` network, its subnetworks, `default-allow-*` firewall rules and `default-route-*` routes, and the Compute Engine and App Engine default service accounts."""
 )
 @Plugin(
     metrics = {
@@ -141,7 +131,8 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
     static final String PROJECT_TYPE = "cloudresourcemanager.googleapis.com/Project";
     static final List<String> PROJECT_READ_MASK = List.of("name", "project", "additional_attributes");
     static final int PAGE_SIZE = 500;
-    private static final Duration RETRY_TOTAL_TIMEOUT = Duration.ofMinutes(5);
+    static final int PROJECT_LOOKUP_BATCH = 10;
+    private static final Pattern ZONE = Pattern.compile("^([a-z]+-[a-z]+\\d+)-[a-z]$");
 
     @Schema(
         title = "Scope to search",
@@ -188,7 +179,7 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
                 runContext,
                 filter,
                 Fetch::isDefault,
-                List.of(new CloudResourceService.Scope(rScope, this.search(client, request.build(), rScope)))
+                List.of(new CloudResourceService.Scope(rScope, search(client, request.build(), rScope, runContext.logger())))
             );
         }
     }
@@ -200,28 +191,33 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
             settings.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         runContext.render(this.projectId).as(String.class).ifPresent(settings::setQuotaProjectId);
-        // The client retries only UNAVAILABLE for 30 seconds, quota and deadline errors on large scopes need more.
+        // The client retries only UNAVAILABLE, within 5 minutes. Quota errors on large scopes are retried too, starting slower.
         var searchSettings = settings.searchAllResourcesSettings();
         searchSettings
-            .setRetryableCodes(StatusCode.Code.UNAVAILABLE, StatusCode.Code.RESOURCE_EXHAUSTED, StatusCode.Code.DEADLINE_EXCEEDED)
-            .setRetrySettings(
-                searchSettings.getRetrySettings().toBuilder()
-                    .setInitialRetryDelayDuration(Duration.ofSeconds(1))
-                    .setTotalTimeoutDuration(RETRY_TOTAL_TIMEOUT)
-                    .build()
-            );
+            .setRetryableCodes(StatusCode.Code.UNAVAILABLE, StatusCode.Code.RESOURCE_EXHAUSTED)
+            .setRetrySettings(searchSettings.getRetrySettings().toBuilder().setInitialRetryDelayDuration(Duration.ofSeconds(1)).build());
         return AssetServiceClient.create(settings.build());
     }
 
-    private Flux<CloudResource> search(AssetServiceClient client, SearchAllResourcesRequest request, String rScope) {
+    private static Flux<CloudResource> search(AssetServiceClient client, SearchAllResourcesRequest request, String rScope, Logger logger) {
         var callable = client.searchAllResourcesCallable();
-        return Mono.fromCallable(() -> projectIds(callable, rScope))
-            .flatMapMany(projectIds -> pages(callable, request).map(result -> toCloudResource(result, projectIds)))
+        return Flux.defer(() ->
+        {
+            var projectIds = new ProjectIds(callable, rScope, logger);
+            return pages(callable, request).concatMapIterable(
+                response ->
+                {
+                    projectIds.resolve(response.getResultsList());
+                    return response.getResultsList().stream().map(result -> toCloudResource(result, projectIds.known)).toList();
+                },
+                1
+            );
+        })
             .onErrorMap(ApiException.class, error -> translate(error, rScope));
     }
 
     // One page is requested at a time so pages stop being fetched once maxResults is reached.
-    private static Flux<ResourceSearchResult> pages(
+    private static Flux<SearchAllResourcesResponse> pages(
         UnaryCallable<SearchAllResourcesRequest, SearchAllResourcesResponse> callable,
         SearchAllResourcesRequest request) {
         return Flux.<SearchAllResourcesResponse, Optional<String>> generate(
@@ -236,28 +232,59 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
                 sink.next(response);
                 return response.getNextPageToken().isEmpty() ? Optional.empty() : Optional.of(response.getNextPageToken());
             }
-        )
-            .concatMapIterable(SearchAllResourcesResponse::getResultsList, 1);
+        );
     }
 
-    // Resources carry only their project number, so the project IDs of the scope are read from its project rows, keyed by number.
-    private static Map<String, String> projectIds(UnaryCallable<SearchAllResourcesRequest, SearchAllResourcesResponse> callable, String rScope) {
-        var request = SearchAllResourcesRequest.newBuilder()
-            .setScope(rScope)
-            .setPageSize(PAGE_SIZE)
-            .addAssetTypes(PROJECT_TYPE)
-            .setReadMask(FieldMask.newBuilder().addAllPaths(PROJECT_READ_MASK).build())
-            .build();
-        var projectIds = new HashMap<String, String>();
-        pages(callable, request).toIterable().forEach(project ->
-        {
-            var projectId = project.getAdditionalAttributes().getFieldsMap().get("projectId");
-            var projectNumber = lastSegment(project.getProject().isEmpty() ? project.getName() : project.getProject());
-            if (projectId != null && projectId.hasStringValue() && !projectId.getStringValue().isEmpty()) {
-                projectIds.put(projectNumber, projectId.getStringValue());
+    // Resources carry only their project number: the project IDs are read from the project rows of the numbers seen, page by page.
+    private static final class ProjectIds {
+        private final UnaryCallable<SearchAllResourcesRequest, SearchAllResourcesResponse> callable;
+        private final String rScope;
+        private final Logger logger;
+        private final Map<String, String> known = new HashMap<>();
+        private boolean isLookupFailed;
+
+        private ProjectIds(UnaryCallable<SearchAllResourcesRequest, SearchAllResourcesResponse> callable, String rScope, Logger logger) {
+            this.callable = callable;
+            this.rScope = rScope;
+            this.logger = logger;
+        }
+
+        private void resolve(List<ResourceSearchResult> results) {
+            var unknown = results.stream()
+                .map(ResourceSearchResult::getProject)
+                .filter(project -> !project.isEmpty())
+                .map(Fetch::lastSegment)
+                .filter(number -> !known.containsKey(number))
+                .distinct()
+                .toList();
+            for (var from = 0; from < unknown.size() && !isLookupFailed; from += PROJECT_LOOKUP_BATCH) {
+                lookup(unknown.subList(from, Math.min(from + PROJECT_LOOKUP_BATCH, unknown.size())));
             }
-        });
-        return projectIds;
+            // A number left unresolved is written as is and never looked up again.
+            unknown.forEach(number -> known.putIfAbsent(number, number));
+        }
+
+        private void lookup(List<String> numbers) {
+            var request = SearchAllResourcesRequest.newBuilder()
+                .setScope(rScope)
+                .setQuery("project:(%s)".formatted(String.join(" OR ", numbers)))
+                .addAssetTypes(PROJECT_TYPE)
+                .setPageSize(PAGE_SIZE)
+                .setReadMask(FieldMask.newBuilder().addAllPaths(PROJECT_READ_MASK).build())
+                .build();
+            try {
+                callable.call(request).getResultsList().forEach(project ->
+                {
+                    var projectId = project.getAdditionalAttributes().getFieldsMap().get("projectId");
+                    if (projectId != null && projectId.hasStringValue() && !projectId.getStringValue().isEmpty()) {
+                        known.put(lastSegment(project.getProject().isEmpty() ? project.getName() : project.getProject()), projectId.getStringValue());
+                    }
+                });
+            } catch (ApiException e) {
+                isLookupFailed = true;
+                logger.warn("Could not read the project IDs of '{}', so the project number is written as account. Details: {}", rScope, e.getMessage());
+            }
+        }
     }
 
     private static List<String> serverSideTypes(ResourceFilter filter) {
@@ -297,6 +324,7 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
         });
 
         var properties = new LinkedHashMap<String, Object>();
+        properties.put("zone", ZONE.matcher(result.getLocation()).matches() ? result.getLocation() : null);
         properties.put("parentFullResourceName", result.getParentFullResourceName());
         properties.put("parentAssetType", result.getParentAssetType());
         properties.put("project", result.getProject());
@@ -326,7 +354,7 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
             .type(result.getAssetType())
             .name(result.getDisplayName().isEmpty() ? lastSegment(id) : result.getDisplayName())
             .account(projectNumber == null ? null : projectIds.getOrDefault(projectNumber, projectNumber))
-            .region(result.getLocation().equals("global") ? null : result.getLocation())
+            .region(region(result.getLocation()))
             .labels(Map.copyOf(result.getLabelsMap()))
             .createdAt(result.hasCreateTime() ? toInstant(result.getCreateTime()) : null)
             .properties(properties)
@@ -347,6 +375,15 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
             }
             default -> false;
         };
+    }
+
+    // Zonal resources carry their zone, such as us-central1-a, so they group with the regional resources of us-central1.
+    private static String region(String location) {
+        if (location.equals("global")) {
+            return null;
+        }
+        var zone = ZONE.matcher(location);
+        return zone.matches() ? zone.group(1) : location;
     }
 
     private static String lastSegment(String path) {

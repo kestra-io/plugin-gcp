@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import com.google.api.gax.rpc.ApiCallContext;
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.api.gax.rpc.PermissionDeniedException;
+import com.google.api.gax.rpc.ResourceExhaustedException;
 import com.google.api.gax.rpc.UnaryCallable;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
@@ -248,49 +250,76 @@ class FetchTest {
     }
 
     @Test
-    void accountIsTheProjectIdReadFromEveryPageOfProjectRows() throws Exception {
+    void projectIdsAreLookedUpOnlyForTheProjectsOfEachPage() throws Exception {
         var other = result("//storage.googleapis.com/other", "storage.googleapis.com/Bucket").toBuilder().setProject("projects/222").build();
         var unseen = result("//storage.googleapis.com/unseen", "storage.googleapis.com/Bucket").toBuilder().setProject("projects/333").build();
-        var callable = pages(page("", result("//storage.googleapis.com/mine", "storage.googleapis.com/Bucket"), other, unseen))
-            .projects(
-                request -> request.getPageToken().isEmpty()
-                    ? page("1", project("123456789012", "my-project"))
-                    : page("", project("222", "other-project"))
-            );
+        var callable = pages(
+            page("1", result("//storage.googleapis.com/mine", "storage.googleapis.com/Bucket"), other),
+            page("", unseen, result("//storage.googleapis.com/mine-too", "storage.googleapis.com/Bucket"))
+        ).projects(request -> request.getQuery().contains("222") ? page("", project("123456789012", "my-project"), project("222", "other-project")) : page(""));
         var runContext = runContextFactory.of();
 
         var output = task(client(callable)).run(runContext);
 
-        assertThat(read(runContext, output).stream().map(CloudResource::getAccount).toList(), contains("my-project", "other-project", "333"));
+        assertThat(
+            read(runContext, output).stream().map(CloudResource::getAccount).toList(),
+            contains("my-project", "other-project", "333", "my-project")
+        );
+        assertThat(
+            callable.projectRequests.stream().map(SearchAllResourcesRequest::getQuery).toList(),
+            contains("project:(123456789012 OR 222)", "project:(333)")
+        );
         var lookup = callable.projectRequests.getFirst();
         assertThat(lookup.getScope(), is(SCOPE));
         assertThat(lookup.getAssetTypesList(), contains(Fetch.PROJECT_TYPE));
-        assertThat(callable.projectRequests, hasSize(2));
     }
 
     @Test
-    void failedProjectLookupFailsTheScopeWithAClearMessage() {
-        var callable = pages(page("", result("//a/1", "t/A"))).projects(request ->
+    void projectLookupsAreBatched() throws Exception {
+        var results = IntStream.rangeClosed(1, Fetch.PROJECT_LOOKUP_BATCH + 1)
+            .mapToObj(number -> result("//a/%d".formatted(number), "t/A").toBuilder().setProject("projects/%d".formatted(number)).build())
+            .toArray(ResourceSearchResult[]::new);
+        var callable = pages(page("", results));
+
+        task(client(callable)).run(runContextFactory.of());
+
+        assertThat(
+            callable.projectRequests.stream().map(SearchAllResourcesRequest::getQuery).toList(),
+            contains("project:(1 OR 2 OR 3 OR 4 OR 5 OR 6 OR 7 OR 8 OR 9 OR 10)", "project:(11)")
+        );
+    }
+
+    @Test
+    void failedProjectLookupWritesTheProjectNumberAndStopsLookingUp() throws Exception {
+        var other = result("//a/2", "t/A").toBuilder().setProject("projects/222").build();
+        var callable = pages(page("1", result("//a/1", "t/A")), page("", other)).projects(request ->
         {
-            throw new PermissionDeniedException(new RuntimeException("caller lacks access"), GrpcStatusCode.of(io.grpc.Status.Code.PERMISSION_DENIED), false);
+            throw new ResourceExhaustedException(new RuntimeException("quota exceeded"), GrpcStatusCode.of(io.grpc.Status.Code.RESOURCE_EXHAUSTED), false);
         });
+        var runContext = runContextFactory.of();
 
-        var error = assertThrows(IllegalStateException.class, () -> task(client(callable)).run(runContextFactory.of()));
+        var output = task(client(callable)).run(runContext);
 
-        assertThat(error.getMessage(), containsString("Permission denied searching resources of 'projects/my-project'"));
-        assertThat(callable.requests, empty());
+        assertThat(read(runContext, output).stream().map(CloudResource::getAccount).toList(), contains("123456789012", "222"));
+        assertThat(output.getComplete(), is(true));
+        assertThat(callable.projectRequests, hasSize(1));
     }
 
     @Test
-    void globalLocationBecomesEmptyRegion() {
-        var mapped = Fetch.toCloudResource(
-            result("//compute.googleapis.com/projects/p/global/networks/n", "compute.googleapis.com/Network").toBuilder()
-                .setLocation("global").build(),
+    void locationIsWrittenAsARegion() {
+        var global = Fetch.toCloudResource(
+            result("//compute.googleapis.com/projects/p/global/networks/n", "compute.googleapis.com/Network").toBuilder().setLocation("global").build(),
             Map.of()
         );
+        var zonal = Fetch.toCloudResource(result("//a/1", "t/A").toBuilder().setLocation("us-central1-a").build(), Map.of());
+        var multiRegion = Fetch.toCloudResource(result("//a/2", "t/A").toBuilder().setLocation("EU").build(), Map.of());
 
-        assertThat(mapped.getRegion(), nullValue());
-        assertThat(mapped.getName(), is("n"));
+        assertThat(global.getRegion(), nullValue());
+        assertThat(global.getName(), is("n"));
+        assertThat(zonal.getRegion(), is("us-central1"));
+        assertThat(zonal.getProperties().get("zone"), is("us-central1-a"));
+        assertThat(multiRegion.getRegion(), is("EU"));
+        assertThat(multiRegion.getProperties().containsKey("zone"), is(false));
     }
 
     @Test

@@ -30,7 +30,7 @@ For compute and data transformation, `dataproc` runs Spark workloads, `dataform`
 
 `resource.Fetch` lists the resources of a project, folder or organization (`scope: projects/my-project`) and writes one Ion record per resource to internal storage. The caller needs `cloudasset.assets.searchAllResources` on the scope and the Cloud Asset API enabled.
 
-`account` is the project number returned by the API, not the project ID. Exact `includeTypes` such as `storage.googleapis.com/Bucket` are sent to the API, globs are applied by the task. Default resources (the `default` network and its subnetworks, `default-allow-*` firewall rules, default routes and default service accounts) are written as ID-only rows with `excluded: true` unless `includeDefaults` is `true`.
+`account` is the project ID (`my-project`), or the project number when the project cannot be read. A zone is written as its region (`us-central1-a` as `us-central1`), with the zone in `properties.zone`. Exact `includeTypes` such as `storage.googleapis.com/Bucket` are sent to the API, globs are applied by the task. Default resources (the `default` network and its subnetworks, `default-allow-*` firewall rules, default routes and default service accounts) are written as ID-only rows with `excluded: true` unless `includeDefaults` is `true`.
 
 ## Run a BigQuery Data Transfer Service config
 
