@@ -1,9 +1,7 @@
 package io.kestra.plugin.gcp.dataproc.batches;
 
-import java.util.AbstractMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 
@@ -23,8 +21,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
-
-import static io.kestra.core.utils.Rethrow.throwFunction;
 
 @SuperBuilder
 @ToString
@@ -75,10 +71,7 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
     public Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
         String region = runContext.render(this.region).as(String.class).orElseThrow();
-        String batchId = Slugify.of(runContext.render(runContext.render(name).as(String.class).orElseThrow() + "-{{ execution.id}}"));
-        if (batchId.length() > 63) {
-            batchId = batchId.substring(0, 63);
-        }
+        var batchId = this.buildBatchId(runContext);
 
         var conn = this.gcpConnection(runContext);
         var batchControllerSettings = GcpClientProxy.applyGrpc(BatchControllerSettings.newBuilder(), conn)
@@ -114,35 +107,7 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
             Batch.Builder batchBuilder = builder.setEnvironmentConfig(environmentConfig.build());
 
             if (this.runtime != null) {
-                RuntimeConfig.Builder runtimeConfig = RuntimeConfig.newBuilder();
-
-                if (this.runtime.containerImage != null) {
-                    runtimeConfig.setContainerImage(runContext.render(this.runtime.containerImage).as(String.class).orElseThrow());
-                }
-
-                if (this.runtime.version != null) {
-                    runtimeConfig.setVersion(runContext.render(this.runtime.version).as(String.class).orElseThrow());
-                }
-
-                var runtimeProps = runContext.render(this.runtime.properties).asMap(String.class, String.class);
-                if (!runtimeProps.isEmpty()) {
-                    runtimeConfig.putAllProperties(
-                        runtimeProps
-                            .entrySet()
-                            .stream()
-                            .map(
-                                throwFunction(
-                                    entry -> new AbstractMap.SimpleEntry<>(
-                                        runContext.render(entry.getKey()),
-                                        runContext.render(entry.getValue())
-                                    )
-                                )
-                            )
-                            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue))
-                    );
-                }
-
-                batchBuilder.setRuntimeConfig(runtimeConfig.build());
+                batchBuilder.setRuntimeConfig(this.buildRuntimeConfig(runContext));
             }
 
             Batch batch = batchBuilder.build();
@@ -158,6 +123,24 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
 
             return Output.builder().state(response.getState()).build();
         }
+    }
+
+    String buildBatchId(RunContext runContext) throws IllegalVariableEvaluationException {
+        var rName = runContext.render(this.name).as(String.class)
+            .orElseThrow(() -> new IllegalArgumentException("The batch name is required, set the name property."));
+        var rExecutionId = runContext.render("{{ execution.id }}");
+        var batchId = Slugify.of("%s-%s".formatted(rName, rExecutionId));
+        return batchId.length() > 63 ? batchId.substring(0, 63) : batchId;
+    }
+
+    RuntimeConfig buildRuntimeConfig(RunContext runContext) throws IllegalVariableEvaluationException {
+        var runtimeConfig = RuntimeConfig.newBuilder();
+
+        runContext.render(this.runtime.containerImage).as(String.class).ifPresent(runtimeConfig::setContainerImage);
+        runContext.render(this.runtime.version).as(String.class).ifPresent(runtimeConfig::setVersion);
+        runtimeConfig.putAllProperties(runContext.render(this.runtime.properties).asMap(String.class, String.class));
+
+        return runtimeConfig.build();
     }
 
     ExecutionConfig buildExecutionConfig(RunContext runContext) throws IllegalVariableEvaluationException {
