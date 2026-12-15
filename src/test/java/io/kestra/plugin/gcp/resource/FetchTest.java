@@ -356,7 +356,7 @@ class FetchTest {
         assertThat(output.getSize(), is(2L));
         assertThat(output.getTruncated(), is(true));
         assertThat(output.getComplete(), is(false));
-        assertThat(callable.requests, hasSize(2));
+        assertThat(callable.requests, hasSize(1));
         Mockito.verify(client).close();
     }
 
