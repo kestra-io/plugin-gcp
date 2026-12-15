@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -65,19 +66,28 @@ class FetchTest {
     @Inject
     private RunContextFactory runContextFactory;
 
+    // Answers the project ID lookup with projectHandler, empty by default, and records it apart from the resource search requests.
     private static final class FakeCallable extends UnaryCallable<SearchAllResourcesRequest, SearchAllResourcesResponse> {
         private final List<SearchAllResourcesRequest> requests = new CopyOnWriteArrayList<>();
+        private final List<SearchAllResourcesRequest> projectRequests = new CopyOnWriteArrayList<>();
         private final Function<SearchAllResourcesRequest, SearchAllResourcesResponse> handler;
+        private Function<SearchAllResourcesRequest, SearchAllResourcesResponse> projectHandler = request -> page("");
 
         private FakeCallable(Function<SearchAllResourcesRequest, SearchAllResourcesResponse> handler) {
             this.handler = handler;
         }
 
+        private FakeCallable projects(Function<SearchAllResourcesRequest, SearchAllResourcesResponse> projectHandler) {
+            this.projectHandler = projectHandler;
+            return this;
+        }
+
         @Override
         public ApiFuture<SearchAllResourcesResponse> futureCall(SearchAllResourcesRequest request, ApiCallContext context) {
-            requests.add(request);
+            var isProjectLookup = request.getReadMask().getPathsList().equals(Fetch.PROJECT_READ_MASK);
+            (isProjectLookup ? projectRequests : requests).add(request);
             try {
-                return ApiFutures.immediateFuture(handler.apply(request));
+                return ApiFutures.immediateFuture((isProjectLookup ? projectHandler : handler).apply(request));
             } catch (ApiException e) {
                 return ApiFutures.immediateFailedFuture(e);
             }
@@ -228,11 +238,55 @@ class FetchTest {
         assertThat(properties.get("versionedResources"), is(List.of(Map.of("version", "v1", "resource", Map.of("network", "default")))));
     }
 
+    private static ResourceSearchResult project(String number, String projectId) {
+        return ResourceSearchResult.newBuilder()
+            .setName("//cloudresourcemanager.googleapis.com/projects/%s".formatted(number))
+            .setAssetType(Fetch.PROJECT_TYPE)
+            .setProject("projects/%s".formatted(number))
+            .setAdditionalAttributes(Struct.newBuilder().putFields("projectId", Value.newBuilder().setStringValue(projectId).build()))
+            .build();
+    }
+
+    @Test
+    void accountIsTheProjectIdReadFromEveryPageOfProjectRows() throws Exception {
+        var other = result("//storage.googleapis.com/other", "storage.googleapis.com/Bucket").toBuilder().setProject("projects/222").build();
+        var unseen = result("//storage.googleapis.com/unseen", "storage.googleapis.com/Bucket").toBuilder().setProject("projects/333").build();
+        var callable = pages(page("", result("//storage.googleapis.com/mine", "storage.googleapis.com/Bucket"), other, unseen))
+            .projects(
+                request -> request.getPageToken().isEmpty()
+                    ? page("1", project("123456789012", "my-project"))
+                    : page("", project("222", "other-project"))
+            );
+        var runContext = runContextFactory.of();
+
+        var output = task(client(callable)).run(runContext);
+
+        assertThat(read(runContext, output).stream().map(CloudResource::getAccount).toList(), contains("my-project", "other-project", "333"));
+        var lookup = callable.projectRequests.getFirst();
+        assertThat(lookup.getScope(), is(SCOPE));
+        assertThat(lookup.getAssetTypesList(), contains(Fetch.PROJECT_TYPE));
+        assertThat(callable.projectRequests, hasSize(2));
+    }
+
+    @Test
+    void failedProjectLookupFailsTheScopeWithAClearMessage() {
+        var callable = pages(page("", result("//a/1", "t/A"))).projects(request ->
+        {
+            throw new PermissionDeniedException(new RuntimeException("caller lacks access"), GrpcStatusCode.of(io.grpc.Status.Code.PERMISSION_DENIED), false);
+        });
+
+        var error = assertThrows(IllegalStateException.class, () -> task(client(callable)).run(runContextFactory.of()));
+
+        assertThat(error.getMessage(), containsString("Permission denied searching resources of 'projects/my-project'"));
+        assertThat(callable.requests, empty());
+    }
+
     @Test
     void globalLocationBecomesEmptyRegion() {
         var mapped = Fetch.toCloudResource(
             result("//compute.googleapis.com/projects/p/global/networks/n", "compute.googleapis.com/Network").toBuilder()
-                .setLocation("global").build()
+                .setLocation("global").build(),
+            Map.of()
         );
 
         assertThat(mapped.getRegion(), nullValue());
@@ -428,7 +482,7 @@ class FetchTest {
 
     @Test
     void readMaskUsesProtoFieldNames() {
-        var invalid = Fetch.READ_MASK.stream()
+        var invalid = Stream.concat(Fetch.READ_MASK.stream(), Fetch.PROJECT_READ_MASK.stream())
             .filter(path -> ResourceSearchResult.getDescriptor().findFieldByName(path) == null)
             .toList();
 
