@@ -4,6 +4,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.cloud.dataproc.v1.RuntimeConfig;
+
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
@@ -58,5 +60,20 @@ class AbstractBatchTest {
         var config = task.buildRuntimeConfig(runContextFactory.of(Map.of("appName", "{{ 7 * 7 }}")));
 
         assertThat(config.getPropertiesMap(), is(Map.of("spark.app.name", "{{ 7 * 7 }}")));
+    }
+
+    @Test
+    void shouldSetOnlyTheRuntimeFieldsThatAreGiven() throws Exception {
+        var task = PySparkSubmit.builder()
+            .runtime(
+                AbstractBatch.RuntimeConfiguration.builder()
+                    .version(Property.ofExpression("{{ runtimeVersion }}"))
+                    .build()
+            )
+            .build();
+
+        var config = task.buildRuntimeConfig(runContextFactory.of(Map.of("runtimeVersion", "2.2")));
+
+        assertThat(config, is(RuntimeConfig.newBuilder().setVersion("2.2").build()));
     }
 }

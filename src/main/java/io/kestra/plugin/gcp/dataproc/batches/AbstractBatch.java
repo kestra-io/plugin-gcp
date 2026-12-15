@@ -136,20 +136,8 @@ public abstract class AbstractBatch extends AbstractTask implements RunnableTask
     RuntimeConfig buildRuntimeConfig(RunContext runContext) throws IllegalVariableEvaluationException {
         var runtimeConfig = RuntimeConfig.newBuilder();
 
-        if (this.runtime.containerImage != null) {
-            runtimeConfig.setContainerImage(
-                runContext.render(this.runtime.containerImage).as(String.class)
-                    .orElseThrow(() -> new IllegalArgumentException("The runtime container image is empty, check the runtime.containerImage expression."))
-            );
-        }
-
-        if (this.runtime.version != null) {
-            runtimeConfig.setVersion(
-                runContext.render(this.runtime.version).as(String.class)
-                    .orElseThrow(() -> new IllegalArgumentException("The runtime version is empty, check the runtime.version expression."))
-            );
-        }
-
+        runContext.render(this.runtime.containerImage).as(String.class).ifPresent(runtimeConfig::setContainerImage);
+        runContext.render(this.runtime.version).as(String.class).ifPresent(runtimeConfig::setVersion);
         runtimeConfig.putAllProperties(runContext.render(this.runtime.properties).asMap(String.class, String.class));
 
         return runtimeConfig.build();
