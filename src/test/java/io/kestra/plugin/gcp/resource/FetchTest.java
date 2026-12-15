@@ -1,5 +1,6 @@
 package io.kestra.plugin.gcp.resource;
 
+import java.net.Proxy;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -12,11 +13,14 @@ import org.mockito.Mockito;
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
 import com.google.api.gax.grpc.GrpcStatusCode;
+import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.rpc.ApiCallContext;
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.api.gax.rpc.PermissionDeniedException;
 import com.google.api.gax.rpc.UnaryCallable;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.asset.v1.AssetServiceClient;
 import com.google.cloud.asset.v1.RelatedResource;
 import com.google.cloud.asset.v1.RelatedResources;
@@ -39,6 +43,8 @@ import io.kestra.plugin.cloudproviders.shared.CloudProvider;
 import io.kestra.plugin.cloudproviders.shared.CloudResource;
 import io.kestra.plugin.cloudproviders.shared.ResourceFetchOutput;
 import io.kestra.plugin.cloudproviders.shared.ResourceFetchOutput.Status;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
+import io.kestra.plugin.gcp.shared.GcpProxy;
 
 import jakarta.inject.Inject;
 
@@ -48,6 +54,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -133,7 +140,8 @@ class FetchTest {
 
         private ResourceFetchOutput run(RunContext runContext) throws Exception {
             var task = Mockito.spy(builder.build());
-            Mockito.doReturn(client).when(task).assetServiceClient(runContext);
+            Mockito.doReturn(new GcpConnection(null, null)).when(task).gcpConnection(runContext);
+            Mockito.doReturn(client).when(task).assetServiceClient(Mockito.eq(runContext), Mockito.any());
             return task.run(runContext);
         }
     }
@@ -322,6 +330,28 @@ class FetchTest {
             .run(runContextFactory.of());
 
         assertThat(callable.requests.getFirst().getAssetTypesList(), contains("storage.googleapis.com/Bucket", "compute.googleapis.com/Instance"));
+    }
+
+    @Test
+    void scopeIsRenderedFromAnExpression() throws Exception {
+        var callable = pages(page(""));
+
+        task(client(callable)).scope(Property.ofExpression("projects/{{ 'my-' ~ 'project' }}")).run(runContextFactory.of());
+
+        assertThat(callable.requests.getFirst().getScope(), is(SCOPE));
+    }
+
+    @Test
+    void proxyAndQuotaProjectAreAppliedToTheAssetClient() throws Exception {
+        var credentials = GoogleCredentials.create(new AccessToken("token", null));
+        var conn = new GcpConnection(credentials, null, null, new GcpProxy.Resolved(Proxy.Type.HTTP, "127.0.0.1", 3128, "qa", "pw"));
+        var task = Fetch.builder().id("fetch").type(Fetch.class.getName()).scope(Property.ofValue(SCOPE)).projectId(Property.ofValue("quota-project")).build();
+
+        try (var client = task.assetServiceClient(runContextFactory.of(), conn)) {
+            var provider = (InstantiatingGrpcChannelProvider) client.getSettings().getTransportChannelProvider();
+            assertThat(provider.toBuilder().getChannelConfigurator(), is(notNullValue()));
+            assertThat(client.getSettings().getQuotaProjectId(), is("quota-project"));
+        }
     }
 
     @Test

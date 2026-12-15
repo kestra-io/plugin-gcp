@@ -21,6 +21,7 @@ import com.google.cloud.asset.v1.RelatedResource;
 import com.google.cloud.asset.v1.ResourceSearchResult;
 import com.google.cloud.asset.v1.SearchAllResourcesRequest;
 import com.google.cloud.asset.v1.SearchAllResourcesResponse;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.protobuf.FieldMask;
 import com.google.protobuf.Struct;
 import com.google.protobuf.Timestamp;
@@ -41,7 +42,9 @@ import io.kestra.plugin.cloudproviders.shared.CloudResourceService;
 import io.kestra.plugin.cloudproviders.shared.ResourceFetchOutput;
 import io.kestra.plugin.cloudproviders.shared.ResourceFilter;
 import io.kestra.plugin.cloudproviders.shared.ResourceFilterInterface;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -62,14 +65,15 @@ import reactor.core.publisher.Flux;
     description = """
         Lists the resources of a project, folder or organization with the Cloud Asset Inventory `searchAllResources` API and writes one Ion record per resource to internal storage.
 
-        The caller needs the `cloudasset.assets.searchAllResources` permission on the scope, and the Cloud Asset API must be enabled on the project used for quota.
+        The caller needs the `cloudasset.assets.searchAllResources` permission on the scope, and the Cloud Asset API must be enabled on the project used for quota. \
+        When `projectId` is set, it is the quota project, and the caller also needs `serviceusage.services.use` on it.
 
         Each record follows the provider-neutral resource format shared with the AWS and Azure `Fetch` tasks:
         - `id`: full resource name, such as `//storage.googleapis.com/my-bucket`.
         - `type`: asset type, such as `storage.googleapis.com/Bucket`.
         - `account`: the project number the API returns (`123456789012`), not the project ID.
         - `region`: the resource location, null for `global` resources.
-        - `properties`: raw attributes (`additionalAttributes`, `parentFullResourceName`, `project`, `folders`, `organization`, `state`, `relationships`, `versionedResources`) to build dependencies between resources.
+        - `properties`: raw attributes to build dependencies between resources: `additionalAttributes`, `parentFullResourceName`, `parentAssetType`, `project`, `folders`, `organization`, `state`, `description`, `kmsKeys`, `networkTags`, `updateTime`, `relationships` and `versionedResources`. Unset attributes are left out.
 
         Exact `includeTypes` (without `*` or `?`) are sent to the API as `assetTypes`, and an asset type the API does not know fails the search. When any type is a glob, every type is fetched and filtered by the task.
 
@@ -141,7 +145,7 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
             Not to be confused with `scopes`, the OAuth scopes of the credentials."""
     )
     @NotNull
-    @PluginProperty(group = "source")
+    @PluginProperty(group = "main")
     private Property<String> scope;
 
     private Property<List<String>> includeTypes;
@@ -173,25 +177,22 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
             .setReadMask(FieldMask.newBuilder().addAllPaths(READ_MASK).build());
         serverSideTypes(filter).forEach(request::addAssetTypes);
 
-        var resources = Flux.using(
-            () -> this.assetServiceClient(runContext),
-            client -> this.search(client, request.build(), rScope),
-            AssetServiceClient::close
-        );
-
-        return CloudResourceService.write(
-            runContext,
-            filter,
-            Fetch::isDefault,
-            List.of(new CloudResourceService.Scope(rScope, resources))
-        );
+        var conn = this.gcpConnection(runContext);
+        try (var proxyScope = GcpClientProxy.scope(conn); var client = this.assetServiceClient(runContext, conn)) {
+            return CloudResourceService.write(
+                runContext,
+                filter,
+                Fetch::isDefault,
+                List.of(new CloudResourceService.Scope(rScope, this.search(client, request.build(), rScope)))
+            );
+        }
     }
 
-    protected AssetServiceClient assetServiceClient(RunContext runContext) throws IllegalVariableEvaluationException, IOException {
-        var credentials = this.credentials(runContext);
-        var settings = AssetServiceSettings.newBuilder();
-        if (credentials != null) {
-            settings.setCredentialsProvider(FixedCredentialsProvider.create(credentials));
+    @VisibleForTesting
+    AssetServiceClient assetServiceClient(RunContext runContext, GcpConnection conn) throws IllegalVariableEvaluationException, IOException {
+        var settings = GcpClientProxy.applyGrpc(AssetServiceSettings.newBuilder(), conn);
+        if (conn.credentials() != null) {
+            settings.setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
         }
         runContext.render(this.projectId).as(String.class).ifPresent(settings::setQuotaProjectId);
         // The client retries only UNAVAILABLE for 30 seconds, quota and deadline errors on large scopes need more.
@@ -237,7 +238,7 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
     private static IllegalStateException translate(ApiException error, String rScope) {
         var message = switch (error.getStatusCode().getCode()) {
             case PERMISSION_DENIED ->
-                "Permission denied searching resources of '%s'. Grant the caller the 'cloudasset.assets.searchAllResources' permission on this scope and enable the Cloud Asset API on the project used for quota. Details: %s";
+                "Permission denied searching resources of '%s'. Grant the caller the 'cloudasset.assets.searchAllResources' permission on this scope, enable the Cloud Asset API on the project used for quota, and when projectId is set grant 'serviceusage.services.use' on it. Details: %s";
             case NOT_FOUND -> "Scope '%s' was not found. Check that the project, folder or organization exists. Details: %s";
             case UNAUTHENTICATED -> "Google Cloud rejected the credentials while searching '%s'. Check the 'serviceAccount' or the environment credentials. Details: %s";
             case INVALID_ARGUMENT -> "The Cloud Asset API rejected the search of '%s'. Check the scope and that every exact 'includeTypes' entry is a supported asset type. Details: %s";
@@ -287,12 +288,13 @@ public class Fetch extends AbstractTask implements RunnableTask<ResourceFetchOut
         );
 
         var id = result.getName();
+        var project = result.getProject();
         return CloudResource.builder()
             .provider(CloudProvider.GCP)
             .id(id)
             .type(result.getAssetType())
             .name(result.getDisplayName().isEmpty() ? id.substring(id.lastIndexOf('/') + 1) : result.getDisplayName())
-            .account(result.getProject().isEmpty() ? null : result.getProject().substring(result.getProject().lastIndexOf('/') + 1))
+            .account(project.isEmpty() ? null : project.substring(project.lastIndexOf('/') + 1))
             .region(result.getLocation().equals("global") ? null : result.getLocation())
             .labels(Map.copyOf(result.getLabelsMap()))
             .createdAt(result.hasCreateTime() ? toInstant(result.getCreateTime()) : null)

@@ -1,5 +1,5 @@
 @PluginSubGroup(
-    title = "Resource",
+    title = "Google Cloud Resources",
     description = "Tasks to inventory Google Cloud resources with Cloud Asset Inventory.",
     categories = PluginSubGroup.PluginCategory.CLOUD
 )
