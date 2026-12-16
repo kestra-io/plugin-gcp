@@ -37,7 +37,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Send a Firebase Cloud Messaging (FCM) notification",
-    description = "Sends a push notification or data message to a device token, topic, or condition using the FCM v1 HTTP API and GCP service account credentials."
+    description = """
+        Sends a push notification or data message to a device token, topic, or condition using the FCM v1 HTTP API and GCP service account credentials.
+        """
 )
 @Plugin(
     examples = {
@@ -164,7 +166,9 @@ public class SendMessage extends AbstractTask implements RunnableTask<SendMessag
 
     @Schema(
         title = "Validate the message without actually sending it",
-        description = "When `true`, the FCM API validates the request without delivering the notification. Defaults to `false`."
+        description = """
+            When `true`, the FCM API validates the request without delivering the notification. Defaults to `false`.
+            """
     )
     @Builder.Default
     @PluginProperty(group = "advanced")
@@ -185,9 +189,9 @@ public class SendMessage extends AbstractTask implements RunnableTask<SendMessag
 
     protected FcmConnection resolveConnection(RunContext runContext) throws Exception {
         var connection = CredentialService.connection(runContext, this);
-        var resolvedProjectId = runContext.render(connection.projectId()).as(String.class).orElse(null);
+        var rProjectId = runContext.render(connection.projectId()).as(String.class).orElse(null);
         var accessToken = connection.credentials().refreshAccessToken().getTokenValue();
-        return new FcmConnection(resolvedProjectId, accessToken);
+        return new FcmConnection(rProjectId, accessToken);
     }
 
     @Override
@@ -259,12 +263,11 @@ public class SendMessage extends AbstractTask implements RunnableTask<SendMessag
         }
 
         var connection = resolveConnection(runContext);
-        var rProjectId = connection.projectId();
-        if (rProjectId == null || rProjectId.isBlank()) {
+        if (connection.projectId() == null || connection.projectId().isBlank()) {
             throw new IllegalArgumentException("projectId could not be resolved from task configuration or GCP credentials.");
         }
 
-        var encodedProjectId = URLEncoder.encode(rProjectId, StandardCharsets.UTF_8);
+        var encodedProjectId = URLEncoder.encode(connection.projectId(), StandardCharsets.UTF_8);
         var targetUrl = this.baseUrl + "/v1/projects/" + encodedProjectId + "/messages:send";
 
         try (
@@ -299,15 +302,15 @@ public class SendMessage extends AbstractTask implements RunnableTask<SendMessag
                 .messageId(messageId)
                 .build();
         } catch (HttpClientResponseException e) {
-            var resp = e.getResponse();
-            var code = resp != null && resp.getStatus() != null ? resp.getStatus().getCode() : -1;
-            var rawBody = resp != null ? resp.getBody() : null;
-            var body = rawBody instanceof byte[] bytes
+            var errorResponse = e.getResponse();
+            var code = errorResponse != null && errorResponse.getStatus() != null ? errorResponse.getStatus().getCode() : -1;
+            var rawBody = errorResponse != null ? errorResponse.getBody() : null;
+            var errorBody = rawBody instanceof byte[] bytes
                 ? new String(bytes, StandardCharsets.UTF_8)
                 : (rawBody != null ? String.valueOf(rawBody) : "<empty>");
             throw new HttpClientResponseException(
-                "FCM API request failed with status code " + code + ". Response body: " + body,
-                resp,
+                "FCM API request failed with status code " + code + ". Response body: " + errorBody,
+                errorResponse,
                 e
             );
         }
