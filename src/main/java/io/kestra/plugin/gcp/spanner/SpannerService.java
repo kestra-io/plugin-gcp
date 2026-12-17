@@ -47,6 +47,10 @@ public class SpannerService {
             }
         }
 
+        if (runContext.render(connection.getEnableOpenTelemetryTracing()).as(Boolean.class).orElse(true)) {
+            optionsBuilder.setOpenTelemetry(runContext.traces().getOpenTelemetry());
+        }
+
         return optionsBuilder.build().getService();
     }
 

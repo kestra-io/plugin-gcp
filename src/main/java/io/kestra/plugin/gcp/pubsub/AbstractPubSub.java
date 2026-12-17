@@ -41,6 +41,14 @@ abstract class AbstractPubSub extends AbstractTask implements PubSubConnectionIn
     @PluginProperty(group = "main")
     private Property<String> topic;
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     // `conn` must come from gcpConnection first: it backfills the inferred projectId, which the TopicName below reads.
     Publisher createPublisher(PublisherOptions options, GcpConnection conn) throws IOException, IllegalVariableEvaluationException {
         RunContext runContext = options.getRunContext();
@@ -48,6 +56,8 @@ abstract class AbstractPubSub extends AbstractTask implements PubSubConnectionIn
 
         Publisher.Builder builder = Publisher.newBuilder(topicName)
             .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
+            .setEnableOpenTelemetryTracing(runContext.render(enableOpenTelemetryTracing).as(Boolean.class).orElse(true))
+            .setOpenTelemetry(runContext.traces().getOpenTelemetry())
             .setHeaderProvider(() -> Map.of("user-agent", "Kestra/" + runContext.version()));
 
         if (GcpClientProxy.hasProxy(conn)) {

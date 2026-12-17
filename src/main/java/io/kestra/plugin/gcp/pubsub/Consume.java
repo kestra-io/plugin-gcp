@@ -244,7 +244,9 @@ public class Consume extends AbstractPubSub implements RunnableTask<Consume.Outp
                 threadException
             );
             var subscriberBuilder = Subscriber.newBuilder(subscriptionName, receiver)
-                .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()));
+                .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
+                .setEnableOpenTelemetryTracing(runContext.render(enableOpenTelemetryTracing).as(Boolean.class).orElse(true))
+                .setOpenTelemetry(runContext.traces().getOpenTelemetry());
             if (rMaxRecords != null) {
                 // don't prefetch more than maxRecords: every extra message would only be nacked
                 var defaultFlowControl = Subscriber.Builder.getDefaultFlowControlSettings();
