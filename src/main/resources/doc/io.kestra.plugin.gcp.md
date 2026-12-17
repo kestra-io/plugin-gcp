@@ -26,6 +26,12 @@ Tasks span the most commonly used GCP services. BigQuery covers queries, data lo
 
 For compute and data transformation, `dataproc` runs Spark workloads, `dataform` invokes transformation workflows, and `compute` manages Compute Engine VM lifecycle (`Create`, `Start`, `Stop`, `Delete`). `firestore` covers document reads and writes, `vertexai` provides LLM completions and custom training jobs, and `function.HttpFunction` invokes Cloud Functions. Use `cli.GCloudCLI` for operations not covered by a dedicated task. On Kestra 2.1 and later, its `durable: true` (beta) passes the keys a command printed as `::{"checkpoints": {...}}::` to the next attempt as `CHECKPOINTS_<KEY>` environment variables, so commands can skip the steps already done.
 
+## Inventory resources with Cloud Asset Inventory
+
+`resource.Fetch` lists the resources of a project, folder or organization (`scope: projects/my-project`) and writes one Ion record per resource to internal storage. The caller needs `cloudasset.assets.searchAllResources` on the scope and the Cloud Asset API enabled.
+
+`account` is the project ID (`my-project`), or the project number when the project cannot be read. A zone is written as its region (`us-central1-a` as `us-central1`), with the zone in `properties.zone`. Exact `includeTypes` such as `storage.googleapis.com/Bucket` are sent to the API, globs are applied by the task. Default resources (the `default` network and its subnetworks, `default-allow-*` firewall rules, default routes and default service accounts) are written as ID-only rows with `excluded: true` unless `includeDefaults` is `true`.
+
 ## Run a BigQuery Data Transfer Service config
 
 `RunTransferConfig` starts a manual run of an existing BigQuery Data Transfer Service transfer config by its resource name and waits for it to reach a terminal state. A single task covers both scheduled queries and other DTS transfer types.
