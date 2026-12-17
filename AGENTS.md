@@ -101,6 +101,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `io.kestra.plugin.gcp.pubsub.Publish`
 - `io.kestra.plugin.gcp.pubsub.RealtimeTrigger`
 - `io.kestra.plugin.gcp.pubsub.Trigger`
+- `io.kestra.plugin.gcp.fcm.SendMessage`
 - `io.kestra.plugin.gcp.rcs.SendCarousel`
 - `io.kestra.plugin.gcp.rcs.SendFile`
 - `io.kestra.plugin.gcp.rcs.SendMessage`
