@@ -39,13 +39,17 @@ import lombok.experimental.SuperBuilder;
             full = true,
             title = "Generate a signed GET URL for a GCS object and share it via Slack",
             code = """
-                id: gcs_report_and_share
+                id: gcp_gcs_report_and_share
                 namespace: company.analytics
+
+                inputs:
+                  - id: report
+                    type: FILE
 
                 tasks:
                   - id: upload_report
                     type: io.kestra.plugin.gcp.gcs.Upload
-                    from: "{{ outputs.generate_pdf.uri }}"
+                    from: "{{ inputs.report }}"
                     to: gs://private-analytics-reports/monthly-summary.pdf
 
                   - id: sign_url
@@ -97,9 +101,10 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
     @Schema(
         title = "Source object URI",
         description = """
-            Full `gs://` URI of the target object (mutually exclusive with `bucket` and `blob`)."""
+            Full `gs://` URI of the target object (mutually exclusive with `bucket` and `blob`).
+            Special characters are percent-encoded while `+` is preserved literally in the object name."""
     )
-    @PluginProperty(group = "source")
+    @PluginProperty(group = "main")
     private Property<String> from;
 
     @Schema(
@@ -113,7 +118,8 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
     @Schema(
         title = "Blob path",
         description = """
-            Target object path inside the bucket. Required when `from` is not provided; mutually exclusive with `from`."""
+            Target object path inside the bucket (`+` is preserved literally).
+            Required when `from` is not provided; mutually exclusive with `from`."""
     )
     @PluginProperty(group = "main")
     private Property<String> blob;
@@ -135,7 +141,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
             HTTP method authorized by the signed URL (`GET`, `PUT`, `POST`, `DELETE`, or `HEAD`).
             Defaults to `GET`."""
     )
-    @PluginProperty(group = "advanced")
+    @PluginProperty(group = "main")
     private Property<HttpMethod> httpMethod = Property.ofValue(DEFAULT_HTTP_METHOD);
 
     @Schema(
@@ -156,42 +162,11 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         var rHttpMethod = runContext.render(this.httpMethod).as(HttpMethod.class).orElse(DEFAULT_HTTP_METHOD);
         var rContentType = runContext.render(this.contentType).as(String.class).orElse(null);
 
-        if (rDuration.isZero() || rDuration.isNegative() || rDuration.toSeconds() <= 0) {
+        if (rDuration.toSeconds() <= 0) {
             throw new IllegalArgumentException("Property 'duration' must be at least 1 second, got: " + rDuration);
         }
 
-        var hasFrom = rFrom != null && !rFrom.isBlank();
-        var hasBucket = rBucket != null && !rBucket.isBlank();
-        var hasBlob = rBlob != null && !rBlob.isBlank();
-
-        if (hasFrom && (hasBucket || hasBlob)) {
-            throw new IllegalArgumentException(
-                "Property 'from' is mutually exclusive with 'bucket' and 'blob'. "
-                    + "Provide either 'from' (gs:// URI) or both 'bucket' and 'blob'."
-            );
-        }
-
-        String resolvedBucket;
-        String resolvedBlob;
-        if (hasFrom) {
-            var parsed = encode(runContext, rFrom);
-            if (!"gs".equalsIgnoreCase(parsed.getScheme())
-                || parsed.getAuthority() == null || parsed.getAuthority().isBlank()
-                || parsed.getPath() == null || parsed.getPath().length() <= 1) {
-                throw new IllegalArgumentException(
-                    "Property 'from' must be a valid gs:// object URI (e.g. 'gs://my-bucket/path/file.csv'), got: " + rFrom
-                );
-            }
-            resolvedBucket = parsed.getAuthority();
-            resolvedBlob = blobPath(parsed.getPath().substring(1));
-        } else if (hasBucket && hasBlob) {
-            resolvedBucket = rBucket;
-            resolvedBlob = rBlob;
-        } else {
-            throw new IllegalArgumentException(
-                "Provide either 'from' (gs:// URI) or both 'bucket' and 'blob' to generate a signed URL."
-            );
-        }
+        var target = resolveTarget(rFrom, rBucket, rBlob);
 
         var ttlSeconds = Math.min(rDuration.toSeconds(), MAX_V4_TTL.toSeconds());
         if (rDuration.compareTo(MAX_V4_TTL) > 0) {
@@ -212,11 +187,10 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
             options.add(Storage.SignUrlOption.withExtHeaders(headers));
         }
 
-        var storage = this.connection(runContext);
-        var blobInfo = BlobInfo.newBuilder(BlobId.of(resolvedBucket, resolvedBlob)).build();
+        var blobInfo = BlobInfo.newBuilder(BlobId.of(target.bucket(), target.blob())).build();
         var expiration = Instant.now().plusSeconds(ttlSeconds);
 
-        try {
+        try (var storage = this.connection(runContext)) {
             var signedUrl = storage.signUrl(
                 blobInfo,
                 ttlSeconds,
@@ -227,8 +201,8 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
             return Output.builder()
                 .uri(signedUrl.toURI())
                 .expiration(expiration)
-                .bucket(resolvedBucket)
-                .blob(resolvedBlob)
+                .bucket(target.bucket())
+                .blob(target.blob())
                 .httpMethod(rHttpMethod.name())
                 .headers(Map.copyOf(headers))
                 .build();
@@ -238,6 +212,42 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
                 e
             );
         }
+    }
+
+    private static ResolvedTarget resolveTarget(String rFrom, String rBucket, String rBlob) throws Exception {
+        var hasFrom = rFrom != null && !rFrom.isBlank();
+        var hasBucket = rBucket != null && !rBucket.isBlank();
+        var hasBlob = rBlob != null && !rBlob.isBlank();
+
+        if (hasFrom && (hasBucket || hasBlob)) {
+            throw new IllegalArgumentException(
+                "Property 'from' is mutually exclusive with 'bucket' and 'blob'. "
+                    + "Provide either 'from' (gs:// URI) or both 'bucket' and 'blob'."
+            );
+        }
+
+        if (hasFrom) {
+            var parsed = new URI(encode(rFrom));
+            if (!"gs".equalsIgnoreCase(parsed.getScheme())
+                || parsed.getAuthority() == null || parsed.getAuthority().isBlank()
+                || parsed.getPath() == null || parsed.getPath().length() <= 1) {
+                throw new IllegalArgumentException(
+                    "Property 'from' must be a valid gs:// object URI (e.g. 'gs://my-bucket/path/file.csv'), got: " + rFrom
+                );
+            }
+            return new ResolvedTarget(parsed.getAuthority(), parsed.getPath().substring(1));
+        }
+
+        if (hasBucket && hasBlob) {
+            return new ResolvedTarget(rBucket, rBlob);
+        }
+
+        throw new IllegalArgumentException(
+            "Provide either 'from' (gs:// URI) or both 'bucket' and 'blob' to generate a signed URL."
+        );
+    }
+
+    private record ResolvedTarget(String bucket, String blob) {
     }
 
     public enum HttpMethod {

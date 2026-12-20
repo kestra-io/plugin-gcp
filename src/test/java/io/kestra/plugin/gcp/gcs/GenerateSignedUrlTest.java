@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @KestraTest
@@ -100,6 +101,59 @@ class GenerateSignedUrlTest {
     }
 
     @Test
+    void shouldPreserveLiteralPebbleBracesInFromWithoutDoubleRendering() throws Exception {
+        var storage = storageWithInMemoryRsaKey();
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofExpression("{{ inputs.uri }}"))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(
+            runContextFactory,
+            task,
+            Map.of("uri", "gs://my-bucket/reports/{{ 'VALUE' }}.csv")
+        );
+        var output = task.run(runContext);
+
+        assertThat(output.getBucket(), is("my-bucket"));
+        assertThat(output.getBlob(), is("reports/{{ 'VALUE' }}.csv"));
+    }
+
+    @Test
+    void shouldPreservePlusSignIdenticallyForFromAndBucketBlob() throws Exception {
+        var storageFrom = storageWithInMemoryRsaKey();
+        var taskFrom = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofValue("gs://my-bucket/reports/a+b.csv"))
+                .build()
+        );
+        doReturn(storageFrom).when(taskFrom).connection(any(RunContext.class));
+
+        var outputFrom = taskFrom.run(TestsUtils.mockRunContext(runContextFactory, taskFrom, Map.of()));
+        assertThat(outputFrom.getBlob(), is("reports/a+b.csv"));
+
+        var storageDirect = storageWithInMemoryRsaKey();
+        var taskDirect = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .bucket(Property.ofValue("my-bucket"))
+                .blob(Property.ofValue("reports/a+b.csv"))
+                .build()
+        );
+        doReturn(storageDirect).when(taskDirect).connection(any(RunContext.class));
+
+        var outputDirect = taskDirect.run(TestsUtils.mockRunContext(runContextFactory, taskDirect, Map.of()));
+        assertThat(outputDirect.getBlob(), is("reports/a+b.csv"));
+    }
+
+    @Test
     void shouldCapDurationToSevenDays() throws Exception {
         var storage = storageWithInMemoryRsaKey();
         var task = spy(
@@ -120,7 +174,7 @@ class GenerateSignedUrlTest {
     }
 
     @Test
-    void shouldExplainWhenCredentialsCannotSignUrls() throws Exception {
+    void shouldCloseStorageAndExplainWhenCredentialsCannotSignUrls() throws Exception {
         var storage = mock(Storage.class);
         when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
             .thenThrow(new ServiceAccountSigner.SigningException("Cannot sign", new RuntimeException("missing permission")));
@@ -138,6 +192,7 @@ class GenerateSignedUrlTest {
         var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("cannot sign URLs"));
         assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
+        verify(storage).close();
     }
 
     @Test
