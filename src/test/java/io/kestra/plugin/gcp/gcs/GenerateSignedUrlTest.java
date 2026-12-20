@@ -28,6 +28,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -101,6 +102,31 @@ class GenerateSignedUrlTest {
     }
 
     @Test
+    void shouldGenerateV4SignedPostUrlWithResumableHeader() throws Exception {
+        var storage = storageWithInMemoryRsaKey();
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .bucket(Property.ofValue("partner-bucket"))
+                .blob(Property.ofValue("inbound/resumable.bin"))
+                .httpMethod(Property.ofValue(GenerateSignedUrl.HttpMethod.POST))
+                .contentType(Property.ofValue("application/octet-stream"))
+                .build()
+        );
+        doReturn(storage).when(task).connection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var output = task.run(runContext);
+
+        assertThat(output.getHttpMethod(), is("POST"));
+        assertThat(output.getHeaders(), is(Map.of("x-goog-resumable", "start", "Content-Type", "application/octet-stream")));
+        var url = output.getUri().toString();
+        assertThat(url, containsString("x-goog-resumable"));
+        assertThat(url, containsString("content-type"));
+    }
+
+    @Test
     void shouldPreserveLiteralPebbleBracesInFromWithoutDoubleRendering() throws Exception {
         var storage = storageWithInMemoryRsaKey();
         var task = spy(
@@ -167,10 +193,14 @@ class GenerateSignedUrlTest {
         );
         doReturn(storage).when(task).connection(any(RunContext.class));
 
+        var before = Instant.now();
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var output = task.run(runContext);
+        var after = Instant.now();
 
         assertThat(output.getUri().toString(), containsString("X-Goog-Expires=604800"));
+        assertThat(output.getExpiration(), greaterThan(before.plusSeconds(604790)));
+        assertThat(output.getExpiration(), lessThanOrEqualTo(after.plusSeconds(604800)));
     }
 
     @Test
@@ -191,6 +221,7 @@ class GenerateSignedUrlTest {
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("cannot sign URLs"));
+        assertThat(exception.getMessage(), containsString("impersonatedServiceAccount"));
         assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
         verify(storage).close();
     }
@@ -203,20 +234,39 @@ class GenerateSignedUrlTest {
             .from(Property.ofValue("gs://my-bucket/file.csv"))
             .bucket(Property.ofValue("my-bucket"))
             .build();
-        assertThrows(IllegalArgumentException.class, () -> bothTask.run(TestsUtils.mockRunContext(runContextFactory, bothTask, Map.of())));
+        var bothEx = assertThrows(IllegalArgumentException.class, () -> bothTask.run(TestsUtils.mockRunContext(runContextFactory, bothTask, Map.of())));
+        assertThat(bothEx.getMessage(), containsString("mutually exclusive"));
 
         var missingTask = GenerateSignedUrl.builder()
             .id(IdUtils.create())
             .type(GenerateSignedUrl.class.getName())
             .build();
-        assertThrows(IllegalArgumentException.class, () -> missingTask.run(TestsUtils.mockRunContext(runContextFactory, missingTask, Map.of())));
+        var missingEx = assertThrows(IllegalArgumentException.class, () -> missingTask.run(TestsUtils.mockRunContext(runContextFactory, missingTask, Map.of())));
+        assertThat(missingEx.getMessage(), containsString("Provide either 'from'"));
 
         var badSchemeTask = GenerateSignedUrl.builder()
             .id(IdUtils.create())
             .type(GenerateSignedUrl.class.getName())
             .from(Property.ofValue("https://my-bucket/file.csv"))
             .build();
-        assertThrows(IllegalArgumentException.class, () -> badSchemeTask.run(TestsUtils.mockRunContext(runContextFactory, badSchemeTask, Map.of())));
+        var badSchemeEx = assertThrows(IllegalArgumentException.class, () -> badSchemeTask.run(TestsUtils.mockRunContext(runContextFactory, badSchemeTask, Map.of())));
+        assertThat(badSchemeEx.getMessage(), containsString("valid gs:// object URI"));
+
+        var noPathTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .from(Property.ofValue("gs://my-bucket"))
+            .build();
+        var noPathEx = assertThrows(IllegalArgumentException.class, () -> noPathTask.run(TestsUtils.mockRunContext(runContextFactory, noPathTask, Map.of())));
+        assertThat(noPathEx.getMessage(), containsString("valid gs:// object URI"));
+
+        var spaceBucketTask = GenerateSignedUrl.builder()
+            .id(IdUtils.create())
+            .type(GenerateSignedUrl.class.getName())
+            .from(Property.ofValue("gs://my bucket/x"))
+            .build();
+        var spaceBucketEx = assertThrows(IllegalArgumentException.class, () -> spaceBucketTask.run(TestsUtils.mockRunContext(runContextFactory, spaceBucketTask, Map.of())));
+        assertThat(spaceBucketEx.getMessage(), containsString("valid gs:// object URI"));
 
         var zeroDurationTask = GenerateSignedUrl.builder()
             .id(IdUtils.create())
@@ -224,7 +274,8 @@ class GenerateSignedUrlTest {
             .from(Property.ofValue("gs://my-bucket/file.csv"))
             .duration(Property.ofValue(Duration.ZERO))
             .build();
-        assertThrows(IllegalArgumentException.class, () -> zeroDurationTask.run(TestsUtils.mockRunContext(runContextFactory, zeroDurationTask, Map.of())));
+        var zeroDurationEx = assertThrows(IllegalArgumentException.class, () -> zeroDurationTask.run(TestsUtils.mockRunContext(runContextFactory, zeroDurationTask, Map.of())));
+        assertThat(zeroDurationEx.getMessage(), containsString("at least 1 second"));
     }
 
     private static Storage storageWithInMemoryRsaKey() throws Exception {

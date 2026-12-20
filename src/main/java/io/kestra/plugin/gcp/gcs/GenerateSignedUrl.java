@@ -1,6 +1,7 @@
 package io.kestra.plugin.gcp.gcs;
 
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -59,7 +60,7 @@ import lombok.experimental.SuperBuilder;
                     httpMethod: GET
 
                   - id: notify_slack
-                    type: io.kestra.plugin.notifications.slack.SlackIncomingWebhook
+                    type: io.kestra.plugin.slack.notifications.SlackIncomingWebhook
                     url: "{{ secret('SLACK_WEBHOOK_URL') }}"
                     payload: |
                       {
@@ -95,6 +96,7 @@ import lombok.experimental.SuperBuilder;
 )
 public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<GenerateSignedUrl.Output> {
     private static final Duration DEFAULT_DURATION = Duration.ofMinutes(15);
+    private static final Duration MAX_IAM_SIGNBLOB_TTL = Duration.ofHours(12);
     private static final Duration MAX_V4_TTL = Duration.ofDays(7);
     private static final HttpMethod DEFAULT_HTTP_METHOD = HttpMethod.GET;
 
@@ -110,7 +112,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
     @Schema(
         title = "Bucket name",
         description = """
-            Target GCS bucket name. Required when `from` is not provided; mutually exclusive with `from`."""
+            Target GCS bucket name. Required when `from` is not provided, and mutually exclusive with `from`."""
     )
     @PluginProperty(group = "main")
     private Property<String> bucket;
@@ -119,7 +121,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         title = "Blob path",
         description = """
             Target object path inside the bucket (`+` is preserved literally).
-            Required when `from` is not provided; mutually exclusive with `from`."""
+            Required when `from` is not provided, and mutually exclusive with `from`."""
     )
     @PluginProperty(group = "main")
     private Property<String> blob;
@@ -129,7 +131,8 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         title = "URL validity duration",
         description = """
             Validity duration of the signed URL (ISO-8601 duration, e.g. `PT15M`, `PT1H`, `P1D`).
-            Defaults to 15 minutes. Maximum 7 days for V4 signatures; longer durations are capped at 7 days."""
+            Defaults to 15 minutes. Maximum 7 days for V4 signatures with a service account key (longer durations are capped at 7 days).
+            URLs signed via IAM `signBlob` (ADC or `impersonatedServiceAccount`) are only guaranteed for up to 12 hours."""
     )
     @PluginProperty(group = "advanced")
     private Property<Duration> duration = Property.ofValue(DEFAULT_DURATION);
@@ -163,7 +166,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         var rContentType = runContext.render(this.contentType).as(String.class).orElse(null);
 
         if (rDuration.toSeconds() <= 0) {
-            throw new IllegalArgumentException("Property 'duration' must be at least 1 second, got: " + rDuration);
+            throw new IllegalArgumentException("Property 'duration' must be at least 1 second, got '%s'.".formatted(rDuration));
         }
 
         var target = resolveTarget(rFrom, rBucket, rBlob);
@@ -171,9 +174,19 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         var ttlSeconds = Math.min(rDuration.toSeconds(), MAX_V4_TTL.toSeconds());
         if (rDuration.compareTo(MAX_V4_TTL) > 0) {
             runContext.logger().warn(
-                "Requested signed URL duration '{}' exceeds the V4 maximum of 7 days; capping to 7 days ({} seconds).",
+                "Requested signed URL duration '{}' exceeds the V4 maximum of 7 days, capping to 7 days ({} seconds).",
                 rDuration,
                 ttlSeconds
+            );
+        }
+
+        var hasServiceAccountKey = runContext.render(this.serviceAccount).as(String.class)
+            .map(s -> !s.isBlank())
+            .orElse(false);
+        if (!hasServiceAccountKey && rDuration.compareTo(MAX_IAM_SIGNBLOB_TTL) > 0) {
+            runContext.logger().warn(
+                "Requested signed URL duration '{}' exceeds 12 hours, which is the maximum guaranteed lifetime when signing via IAM signBlob (ADC or impersonatedServiceAccount) without a service account key.",
+                rDuration
             );
         }
 
@@ -182,8 +195,13 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         options.add(Storage.SignUrlOption.httpMethod(com.google.cloud.storage.HttpMethod.valueOf(rHttpMethod.name())));
 
         var headers = new LinkedHashMap<String, String>();
+        if (rHttpMethod == HttpMethod.POST) {
+            headers.put("x-goog-resumable", "start");
+        }
         if (rContentType != null && !rContentType.isBlank()) {
             headers.put("Content-Type", rContentType);
+        }
+        if (!headers.isEmpty()) {
             options.add(Storage.SignUrlOption.withExtHeaders(headers));
         }
 
@@ -208,13 +226,13 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
                 .build();
         } catch (IllegalStateException | ServiceAccountSigner.SigningException e) {
             throw new IllegalStateException(
-                "The configured credentials cannot sign URLs: use a service account key or grant 'iam.serviceAccounts.signBlob' to the service account.",
+                "The configured credentials cannot sign URLs. Provide a 'serviceAccount' JSON key, configure 'impersonatedServiceAccount', or grant 'iam.serviceAccounts.signBlob' to the service account.",
                 e
             );
         }
     }
 
-    private static ResolvedTarget resolveTarget(String rFrom, String rBucket, String rBlob) throws Exception {
+    private static ResolvedTarget resolveTarget(String rFrom, String rBucket, String rBlob) {
         var hasFrom = rFrom != null && !rFrom.isBlank();
         var hasBucket = rBucket != null && !rBucket.isBlank();
         var hasBlob = rBlob != null && !rBlob.isBlank();
@@ -227,12 +245,20 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         }
 
         if (hasFrom) {
-            var parsed = new URI(encode(rFrom));
+            URI parsed;
+            try {
+                parsed = new URI(encode(rFrom));
+            } catch (URISyntaxException e) {
+                throw new IllegalArgumentException(
+                    "Property 'from' must be a valid gs:// object URI (e.g. 'gs://my-bucket/path/file.csv'), got '%s'.".formatted(rFrom),
+                    e
+                );
+            }
             if (!"gs".equalsIgnoreCase(parsed.getScheme())
                 || parsed.getAuthority() == null || parsed.getAuthority().isBlank()
                 || parsed.getPath() == null || parsed.getPath().length() <= 1) {
                 throw new IllegalArgumentException(
-                    "Property 'from' must be a valid gs:// object URI (e.g. 'gs://my-bucket/path/file.csv'), got: " + rFrom
+                    "Property 'from' must be a valid gs:// object URI (e.g. 'gs://my-bucket/path/file.csv'), got '%s'.".formatted(rFrom)
                 );
             }
             return new ResolvedTarget(parsed.getAuthority(), parsed.getPath().substring(1));
@@ -264,7 +290,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         @Schema(
             title = "Signed URL",
             description = """
-                The generated HTTPS V4 signed URL."""
+                The generated HTTPS V4 signed URL. Anyone with this URL can perform the authorized operation until it expires."""
         )
         private final URI uri;
 
