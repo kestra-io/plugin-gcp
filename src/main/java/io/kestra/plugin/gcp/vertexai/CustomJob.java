@@ -1,7 +1,12 @@
 package io.kestra.plugin.gcp.vertexai;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -9,12 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.google.api.gax.core.FixedCredentialsProvider;
-import com.google.api.gax.rpc.ApiException;
-import com.google.cloud.aiplatform.v1.JobServiceClient;
-import com.google.cloud.aiplatform.v1.JobServiceSettings;
-import com.google.cloud.aiplatform.v1.JobState;
-import com.google.cloud.aiplatform.v1.LocationName;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -25,8 +25,8 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.utils.Await;
 import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.services.LogTailService;
-import io.kestra.plugin.gcp.services.TimestampService;
 import io.kestra.plugin.gcp.shared.AbstractTask;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 import io.kestra.plugin.gcp.vertexai.models.CustomJobSpec;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -125,70 +125,62 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
     public Output run(RunContext runContext) throws Exception {
         Logger logger = runContext.logger();
         var conn = this.gcpConnection(runContext);
-        var fixedCredentialsProvider = FixedCredentialsProvider.create(conn.credentials());
         AtomicBoolean stopLog = new AtomicBoolean(false);
 
-        var pipelineServiceSettings = GcpClientProxy.applyGrpc(JobServiceSettings.newBuilder(), conn)
-            .setEndpoint(runContext.render(this.region).as(String.class).orElseThrow() + "-aiplatform.googleapis.com:443")
-            .setCredentialsProvider(fixedCredentialsProvider)
-            .build();
-
+        var rProjectId = runContext.render(this.projectId).as(String.class).orElse(null);
+        var rRegion = runContext.render(this.region).as(String.class).orElseThrow();
         String jobName = runContext.render(this.displayName).as(String.class).orElseThrow();
 
-        try (var scope = GcpClientProxy.scope(conn); var client = JobServiceClient.create(pipelineServiceSettings)) {
-            com.google.cloud.aiplatform.v1.CustomJob.Builder builder = com.google.cloud.aiplatform.v1.CustomJob.newBuilder()
-                .setJobSpec(this.getSpec().to(runContext))
-                .setDisplayName(jobName);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var client = this.restClient(conn, rRegion);
 
-            LocationName parent = LocationName.of(
-                runContext.render(this.projectId).as(String.class).orElse(null),
-                runContext.render(this.region).as(String.class).orElseThrow()
-            );
+            var request = new LinkedHashMap<String, Object>();
+            request.put("displayName", jobName);
+            request.put("jobSpec", this.getSpec().to(runContext));
 
-            com.google.cloud.aiplatform.v1.CustomJob response = client.createCustomJob(parent, builder.build());
+            var response = client.post("projects/" + rProjectId + "/locations/" + rRegion + "/customJobs", request);
+            var name = response.path("name").asText();
 
-            //Set killable in case kill method is called
-            killable.set(() -> safelyKillJob(runContext, pipelineServiceSettings, response.getName()));
+            // Set killable in case kill method is called
+            killable.set(() -> safelyKillJob(runContext, conn, rRegion, name));
 
-            if (response.hasError()) {
-                throw new Exception(response.getError().getMessage());
+            if (response.hasNonNull("error")) {
+                throw new Exception(response.path("error").path("message").asText());
             }
 
-            logger.info("Job created with name {}", response.getName());
+            logger.info("Job created with name {}", name);
 
-            if (response.getWebAccessUrisCount() > 0) {
-                logger.info("Web access: {}", response.getWebAccessUrisMap());
+            if (response.path("webAccessUris").size() > 0) {
+                logger.info("Web access: {}", response.path("webAccessUris"));
             }
 
             Output.OutputBuilder outputBuilder = Output.builder()
-                .name(response.getName())
-                .createDate(TimestampService.of(response.getCreateTime()))
-                .updateDate(TimestampService.of(response.getUpdateTime()))
-                .state(response.getState());
+                .name(name)
+                .createDate(instant(response, "createTime"))
+                .updateDate(instant(response, "updateTime"))
+                .state(response.path("state").asText(null));
 
             Thread tailThread = null;
             try {
                 tailThread = LogTailService.tail(
                     logger,
-                    runContext.render(this.projectId).as(String.class).orElse(null),
+                    rProjectId,
                     conn,
-                    "resource.labels.job_id=\"" + response.getName()
-                        .substring(response.getName().lastIndexOf("/") + 1) + "\" AND " +
+                    "resource.labels.job_id=\"" + name.substring(name.lastIndexOf("/") + 1) + "\" AND " +
                         "resource.type=\"ml_job\"",
                     stopLog
                 );
 
                 if (runContext.render(this.wait).as(Boolean.class).orElseThrow()) {
-                    com.google.cloud.aiplatform.v1.CustomJob result = Await.until(
+                    var result = Await.until(
                         () ->
                         {
-                            com.google.cloud.aiplatform.v1.CustomJob customJob = client.getCustomJob(response.getName());
-
-                            if (!customJob.hasEndTime()) {
-                                return null;
+                            try {
+                                var customJob = client.get(name);
+                                return customJob.hasNonNull("endTime") ? customJob : null;
+                            } catch (IOException e) {
+                                throw new UncheckedIOException(e);
                             }
-
-                            return customJob;
                         },
                         Duration.ofSeconds(30)
                     );
@@ -196,26 +188,26 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
                     stopLog.set(true);
 
                     outputBuilder
-                        .endDate(TimestampService.of(result.getEndTime()))
-                        .state(result.getState());
+                        .endDate(instant(result, "endTime"))
+                        .state(result.path("state").asText(null));
 
                     logger.info(
                         "Job {} ended in {} with status {}",
-                        result.getName(),
-                        Duration.between(TimestampService.of(result.getCreateTime()), TimestampService.of(result.getEndTime())),
-                        result.getState()
+                        name,
+                        Duration.between(instant(result, "createTime"), instant(result, "endTime")),
+                        result.path("state").asText()
                     );
 
                     // wait for logs
                     tailThread.join();
 
                     if (runContext.render(this.delete).as(Boolean.class).orElseThrow()) {
-                        client.deleteCustomJobAsync(response.getName()).get();
-                        logger.info("Job {} is deleted", response.getName());
+                        client.awaitOperation(client.delete(name), "delete job " + name);
+                        logger.info("Job {} is deleted", name);
                     }
 
-                    if (result.hasError()) {
-                        throw new Exception(result.getError().getMessage());
+                    if (result.hasNonNull("error")) {
+                        throw new Exception(result.path("error").path("message").asText());
                     }
                 }
 
@@ -228,15 +220,21 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
         }
     }
 
-    private static void safelyKillJob(RunContext runContext, JobServiceSettings settings, String jobName) {
-        try (final JobServiceClient client = JobServiceClient.create(settings)) {
-            client.cancelCustomJob(jobName);
-        } catch (ApiException e) {
-            runContext.logger().warn("API issue when cancelling job: {}", jobName);
-            Thread.currentThread().interrupt();
+    private static Instant instant(JsonNode job, String field) {
+        return Instant.parse(job.path(field).asText());
+    }
+
+    private void safelyKillJob(RunContext runContext, GcpConnection conn, String region, String jobName) {
+        try (var scope = GcpClientProxy.scope(conn)) {
+            this.restClient(conn, region).post(jobName + ":cancel", Map.of());
         } catch (Exception e) {
             runContext.logger().warn("Failed to cancel job: {}", jobName, e);
         }
+    }
+
+    // Test seam, same pattern as the compute tasks.
+    VertexAiRestClient restClient(GcpConnection conn, String region) throws IOException, GeneralSecurityException {
+        return VertexAiRestClient.of(conn, region);
     }
 
     @Override
@@ -275,8 +273,9 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
 
         @NotNull
         @Schema(
-            title = "The detailed state of the CustomJob"
+            title = "The detailed state of the CustomJob",
+            description = "A Vertex AI `JobState` name such as `JOB_STATE_SUCCEEDED` or `JOB_STATE_FAILED`."
         )
-        private final JobState state;
+        private final String state;
     }
 }

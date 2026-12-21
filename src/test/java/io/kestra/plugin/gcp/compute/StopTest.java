@@ -7,11 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import com.devskiller.friendly_id.FriendlyId;
-import com.google.api.gax.longrunning.OperationFuture;
 import com.google.auth.oauth2.GoogleCredentials;
-import com.google.cloud.compute.v1.Instance;
-import com.google.cloud.compute.v1.InstancesClient;
-import com.google.cloud.compute.v1.Operation;
 import com.google.common.collect.ImmutableMap;
 
 import io.kestra.core.junit.annotations.KestraTest;
@@ -23,18 +19,22 @@ import io.kestra.core.utils.TestsUtils;
 import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.when;
 
 @KestraTest
-public class StopTest {
+public class StopTest extends ComputeWireMock {
 
     @Inject
     private RunContextFactory runContextFactory;
@@ -58,8 +58,7 @@ public class StopTest {
         assertThat(runContext.render(stop.getTimeout()).as(Duration.class).orElseThrow(), is(Duration.ofMinutes(10)));
     }
 
-    @Test
-    void runWaitsAndReturnsInstanceOutput() throws Exception {
+    private Stop stopTask() throws Exception {
         var stop = spy(
             Stop.builder()
                 .id("compute-stop")
@@ -70,23 +69,40 @@ public class StopTest {
                 .build()
         );
 
-        var client = mock(InstancesClient.class);
-        @SuppressWarnings("unchecked")
-        OperationFuture<Operation, Operation> future = mock(OperationFuture.class);
-        when(future.get(anyLong(), any())).thenReturn(Operation.newBuilder().build());
-        when(client.stopAsync("my-project", "us-central1-a", "vm1")).thenReturn(future);
-        when(client.get("my-project", "us-central1-a", "vm1")).thenReturn(
-            Instance.newBuilder().setName("vm1").setId(123L).setStatus("TERMINATED").build()
-        );
-
         doReturn(mock(GoogleCredentials.class)).when(stop).credentials(any());
-        doReturn(client).when(stop).instancesClient(any());
+        doReturn(compute()).when(stop).computeClient(any());
+        return stop;
+    }
 
-        var runContext = TestsUtils.mockRunContext(runContextFactory, stop, ImmutableMap.of());
-        var output = stop.run(runContext);
+    @Test
+    void runWaitsAndReturnsInstanceOutput() throws Exception {
+        wireMock.stubFor(post(urlPathEqualTo(INSTANCES + "/vm1/stop")).willReturn(aResponse().withBody(operation("RUNNING"))));
+        wireMock.stubFor(get(urlPathEqualTo(OPERATIONS + "/op-1")).willReturn(aResponse().withBody(operation("DONE"))));
+        wireMock.stubFor(get(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(aResponse().withBody(instance("TERMINATED"))));
+
+        var stop = stopTask();
+        var output = stop.run(TestsUtils.mockRunContext(runContextFactory, stop, ImmutableMap.of()));
 
         assertThat(output.getInstanceName(), is("vm1"));
         assertThat(output.getStatus(), is("TERMINATED"));
+    }
+
+    @Test
+    void runFailsWithStatusAndGoogleMessageWhenInstanceIsMissing() throws Exception {
+        wireMock.stubFor(
+            post(urlPathEqualTo(INSTANCES + "/vm1/stop")).willReturn(
+                aResponse().withStatus(404).withHeader("Content-Type", "application/json")
+                    .withBody("""
+                        {"error": {"code": 404, "message": "The resource 'vm1' was not found"}}""")
+            )
+        );
+
+        var stop = stopTask();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, stop, ImmutableMap.of());
+
+        var exception = assertThrows(IllegalStateException.class, () -> stop.run(runContext));
+        assertThat(exception.getMessage(), containsString("HTTP 404"));
+        assertThat(exception.getMessage(), containsString("was not found"));
     }
 
     @Test

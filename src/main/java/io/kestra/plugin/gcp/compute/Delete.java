@@ -2,8 +2,8 @@ package io.kestra.plugin.gcp.compute;
 
 import java.time.Duration;
 
-import com.google.api.gax.rpc.NotFoundException;
-import com.google.cloud.compute.v1.Instance;
+import com.google.api.client.googleapis.json.GoogleJsonResponseException;
+import com.google.api.services.compute.model.Instance;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -83,35 +83,37 @@ public class Delete extends AbstractComputeTask implements RunnableTask<Delete.O
             var rWaitUntilDeleted = runContext.render(this.waitUntilDeleted).as(Boolean.class).orElse(true);
             var rTimeout = runContext.render(this.timeout).as(Duration.class).orElse(DEFAULT_TIMEOUT);
 
-            try (var client = this.instancesClient(conn)) {
-                Instance existing;
-                try {
-                    existing = client.get(rProjectId, rZone, rInstanceName);
-                } catch (NotFoundException e) {
-                    // already gone, so call it done. keeps re-runs idempotent.
-                    logger.info("Instance '{}' was not found; treating it as already deleted.", rInstanceName);
-                    return Output.builder()
-                        .instanceName(rInstanceName)
-                        .status("DELETED")
-                        .build();
+            var compute = this.computeClient(conn);
+            Instance existing;
+            try {
+                existing = compute.instances().get(rProjectId, rZone, rInstanceName).execute();
+            } catch (GoogleJsonResponseException e) {
+                if (e.getStatusCode() != 404) {
+                    throw failure(e, "delete", rInstanceName);
                 }
-
-                logger.info("Deleting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
-                var operationFuture = client.deleteAsync(rProjectId, rZone, rInstanceName);
-
-                var status = "PENDING_DELETE";
-                if (rWaitUntilDeleted) {
-                    this.awaitOperation(operationFuture, rTimeout, rInstanceName, "delete");
-                    status = "DELETED";
-                    logger.info("Compute Engine instance '{}' deleted", rInstanceName);
-                }
-
+                // already gone, so call it done. keeps re-runs idempotent.
+                logger.info("Instance '{}' was not found; treating it as already deleted.", rInstanceName);
                 return Output.builder()
                     .instanceName(rInstanceName)
-                    .instanceId(String.valueOf(existing.getId()))
-                    .status(status)
+                    .status("DELETED")
                     .build();
             }
+
+            logger.info("Deleting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
+            var operation = execute(compute.instances().delete(rProjectId, rZone, rInstanceName), "delete", rInstanceName);
+
+            var status = "PENDING_DELETE";
+            if (rWaitUntilDeleted) {
+                this.awaitOperation(compute, rProjectId, rZone, operation, rTimeout, rInstanceName, "delete");
+                status = "DELETED";
+                logger.info("Compute Engine instance '{}' deleted", rInstanceName);
+            }
+
+            return Output.builder()
+                .instanceName(rInstanceName)
+                .instanceId(existing.getId() == null ? null : existing.getId().toString())
+                .status(status)
+                .build();
         }
     }
 

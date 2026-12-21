@@ -7,12 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import com.devskiller.friendly_id.FriendlyId;
-import com.google.api.gax.longrunning.OperationFuture;
-import com.google.api.gax.rpc.NotFoundException;
 import com.google.auth.oauth2.GoogleCredentials;
-import com.google.cloud.compute.v1.Instance;
-import com.google.cloud.compute.v1.InstancesClient;
-import com.google.cloud.compute.v1.Operation;
 import com.google.common.collect.ImmutableMap;
 
 import io.kestra.core.junit.annotations.KestraTest;
@@ -24,21 +19,23 @@ import io.kestra.core.utils.TestsUtils;
 import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @KestraTest
-public class DeleteTest {
+public class DeleteTest extends ComputeWireMock {
 
     @Inject
     private RunContextFactory runContextFactory;
@@ -62,8 +59,7 @@ public class DeleteTest {
         assertThat(runContext.render(delete.getTimeout()).as(Duration.class).orElseThrow(), is(Duration.ofMinutes(10)));
     }
 
-    @Test
-    void runWaitsAndReturnsDeleted() throws Exception {
+    private Delete deleteTask() throws Exception {
         var delete = spy(
             Delete.builder()
                 .id("compute-delete")
@@ -74,20 +70,19 @@ public class DeleteTest {
                 .build()
         );
 
-        var client = mock(InstancesClient.class);
-        @SuppressWarnings("unchecked")
-        OperationFuture<Operation, Operation> future = mock(OperationFuture.class);
-        when(future.get(anyLong(), any())).thenReturn(Operation.newBuilder().build());
-        when(client.get("my-project", "us-central1-a", "vm1")).thenReturn(
-            Instance.newBuilder().setName("vm1").setId(123L).setStatus("RUNNING").build()
-        );
-        when(client.deleteAsync("my-project", "us-central1-a", "vm1")).thenReturn(future);
-
         doReturn(mock(GoogleCredentials.class)).when(delete).credentials(any());
-        doReturn(client).when(delete).instancesClient(any());
+        doReturn(compute()).when(delete).computeClient(any());
+        return delete;
+    }
 
-        var runContext = TestsUtils.mockRunContext(runContextFactory, delete, ImmutableMap.of());
-        var output = delete.run(runContext);
+    @Test
+    void runWaitsAndReturnsDeleted() throws Exception {
+        wireMock.stubFor(get(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(aResponse().withBody(instance("RUNNING"))));
+        wireMock.stubFor(delete(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(aResponse().withBody(operation("RUNNING"))));
+        wireMock.stubFor(get(urlPathEqualTo(OPERATIONS + "/op-1")).willReturn(aResponse().withBody(operation("DONE"))));
+
+        var delete = deleteTask();
+        var output = delete.run(TestsUtils.mockRunContext(runContextFactory, delete, ImmutableMap.of()));
 
         assertThat(output.getInstanceName(), is("vm1"));
         assertThat(output.getInstanceId(), is("123"));
@@ -96,30 +91,40 @@ public class DeleteTest {
 
     @Test
     void runIsIdempotentWhenInstanceAlreadyGone() throws Exception {
-        var delete = spy(
-            Delete.builder()
-                .id("compute-delete")
-                .type(Delete.class.getName())
-                .projectId(Property.ofValue("my-project"))
-                .zone(Property.ofValue("us-central1-a"))
-                .instanceName(Property.ofValue("vm1"))
-                .build()
+        wireMock.stubFor(
+            get(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(
+                aResponse().withStatus(404).withHeader("Content-Type", "application/json")
+                    .withBody("""
+                        {"error": {"code": 404, "message": "not found"}}""")
+            )
         );
 
-        var client = mock(InstancesClient.class);
-        when(client.get("my-project", "us-central1-a", "vm1")).thenThrow(mock(NotFoundException.class));
-
-        doReturn(mock(GoogleCredentials.class)).when(delete).credentials(any());
-        doReturn(client).when(delete).instancesClient(any());
-
-        var runContext = TestsUtils.mockRunContext(runContextFactory, delete, ImmutableMap.of());
-        var output = delete.run(runContext);
+        var delete = deleteTask();
+        var output = delete.run(TestsUtils.mockRunContext(runContextFactory, delete, ImmutableMap.of()));
 
         assertThat(output.getInstanceName(), is("vm1"));
         assertThat(output.getInstanceId(), is(nullValue()));
         assertThat(output.getStatus(), is("DELETED"));
-        // Must not attempt the delete RPC when the instance is already gone.
-        verify(client, never()).deleteAsync(anyString(), anyString(), anyString());
+        // Must not attempt the delete call when the instance is already gone.
+        wireMock.verify(0, deleteRequestedFor(urlPathEqualTo(INSTANCES + "/vm1")));
+    }
+
+    @Test
+    void runFailsOnNon404LookupErrors() throws Exception {
+        wireMock.stubFor(
+            get(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(
+                aResponse().withStatus(403).withHeader("Content-Type", "application/json")
+                    .withBody("""
+                        {"error": {"code": 403, "message": "Required compute.instances.get permission"}}""")
+            )
+        );
+
+        var delete = deleteTask();
+        var runContext = TestsUtils.mockRunContext(runContextFactory, delete, ImmutableMap.of());
+
+        var exception = assertThrows(IllegalStateException.class, () -> delete.run(runContext));
+        assertThat(exception.getMessage(), containsString("HTTP 403"));
+        wireMock.verify(0, deleteRequestedFor(urlPathEqualTo(INSTANCES + "/vm1")));
     }
 
     @Test

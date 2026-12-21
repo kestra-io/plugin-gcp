@@ -1,6 +1,9 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
+import java.util.Map;
+
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -9,7 +12,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @Getter
 @Builder
@@ -23,13 +25,10 @@ public class GcsDestination {
     @PluginProperty(group = "main")
     private Property<String> outputUriPrefix;
 
-    public com.google.cloud.aiplatform.v1.GcsDestination to(RunContext runContext) throws IllegalVariableEvaluationException {
-        com.google.cloud.aiplatform.v1.GcsDestination.Builder builder = com.google.cloud.aiplatform.v1.GcsDestination.newBuilder();
-
-        if (this.getOutputUriPrefix() != null) {
-            builder.setOutputUriPrefix(runContext.render(this.getOutputUriPrefix()).as(String.class).orElseThrow());
+    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
+        if (this.getOutputUriPrefix() == null) {
+            return Map.of();
         }
-
-        return builder.build();
+        return Map.of("outputUriPrefix", runContext.render(this.getOutputUriPrefix()).as(String.class).orElseThrow());
     }
 }

@@ -3,14 +3,10 @@ package io.kestra.plugin.gcp.vertexai;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-
-import com.google.cloud.vertexai.api.Candidate;
-import com.google.cloud.vertexai.api.Part;
-import com.google.cloud.vertexai.generativeai.ContentMaker;
-import com.google.cloud.vertexai.generativeai.PartMaker;
-import com.google.cloud.vertexai.generativeai.ResponseHandler;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
@@ -120,59 +116,60 @@ public class MultimodalCompletion extends AbstractGenerativeAi implements Runnab
         String region = runContext.render(this.getRegion()).as(String.class).orElseThrow();
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
-        var conn = this.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var vertexAI = this.buildVertexAI(conn, projectId, region)) {
-            var model = buildModel(modelId, vertexAI);
-            var parts = contents.stream()
-                .map(content ->
-                {
-                    try {
-                        return content.getMimeType() == null ? runContext.render(content.getContent()).as(String.class).orElseThrow() : createPart(runContext, content);
-                    } catch (IllegalVariableEvaluationException e) {
-                        throw new RuntimeException(e);
-                    }
-                })
-                .toList();
+        var parts = new ArrayList<Map<String, Object>>();
+        for (var content : contents) {
+            parts.add(
+                content.getMimeType() == null
+                    ? GenerateContentApi.textPart(runContext.render(content.getContent()).as(String.class).orElseThrow())
+                    : createPart(runContext, content)
+            );
+        }
 
-            var response = model.generateContent(ContentMaker.fromMultiModalData(parts.toArray()));
+        var conn = this.gcpConnection(runContext);
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var response = this.generateContent(
+                this.restClient(conn, region),
+                projectId,
+                region,
+                modelId,
+                List.of(GenerateContentApi.content(GenerateContentApi.ROLE_USER, parts))
+            );
             runContext.logger().debug(response.toString());
 
-            sendMetrics(runContext, response.getUsageMetadata());
+            sendMetrics(runContext, response.usageMetadata());
 
-            var finishReason = ResponseHandler.getFinishReason(response);
-            var safetyRatings = response.getCandidates(0).getSafetyRatingsList().stream()
+            var candidate = response.firstCandidate();
+            var finishReason = candidate.finishReasonOrDefault();
+            var safetyRatings = candidate.safetyRatingsOrEmpty().stream()
                 .map(
                     safetyRating -> new SafetyRating(
-                        safetyRating.getCategory().name(),
-                        safetyRating.getProbability().name(),
-                        safetyRating.getBlocked()
+                        safetyRating.category() == null ? "HARM_CATEGORY_UNSPECIFIED" : safetyRating.category(),
+                        safetyRating.probability() == null ? "HARM_PROBABILITY_UNSPECIFIED" : safetyRating.probability(),
+                        safetyRating.isBlocked()
                     )
                 )
                 .toList();
             var output = Output.builder()
-                .finishReason(finishReason.name())
+                .finishReason(finishReason)
                 .safetyRatings(safetyRatings);
 
-            if (finishReason == Candidate.FinishReason.SAFETY) {
+            if ("SAFETY".equals(finishReason)) {
                 runContext.logger().warn("Content response has been blocked for safety reason");
                 output.blocked(true);
-            } else if (finishReason == Candidate.FinishReason.RECITATION) {
+            } else if ("RECITATION".equals(finishReason)) {
                 runContext.logger().warn("Content response has been blocked for recitation reason");
                 output.blocked(true);
             } else {
-                output.text(ResponseHandler.getText(response));
+                output.text(candidate.text());
             }
 
             return output.build();
         }
     }
 
-    private Part createPart(RunContext runContext, Content content) {
+    private Map<String, Object> createPart(RunContext runContext, Content content) throws IllegalVariableEvaluationException, IOException {
         try (InputStream is = runContext.storage().getFile(URI.create(runContext.render(content.getContent()).as(String.class).orElseThrow()))) {
-            byte[] partBytes = is.readAllBytes();
-            return PartMaker.fromMimeTypeAndData(runContext.render(content.mimeType).as(String.class).orElseThrow(), partBytes);
-        } catch (IllegalVariableEvaluationException | IOException e) {
-            throw new RuntimeException(e);
+            return GenerateContentApi.inlineDataPart(runContext.render(content.mimeType).as(String.class).orElseThrow(), is.readAllBytes());
         }
     }
 

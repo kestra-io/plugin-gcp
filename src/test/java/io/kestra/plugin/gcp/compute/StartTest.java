@@ -7,10 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import com.devskiller.friendly_id.FriendlyId;
-import com.google.api.gax.longrunning.OperationFuture;
 import com.google.auth.oauth2.GoogleCredentials;
-import com.google.cloud.compute.v1.InstancesClient;
-import com.google.cloud.compute.v1.Operation;
 import com.google.common.collect.ImmutableMap;
 
 import io.kestra.core.junit.annotations.KestraTest;
@@ -22,20 +19,21 @@ import io.kestra.core.utils.TestsUtils;
 import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @KestraTest
-public class StartTest {
+public class StartTest extends ComputeWireMock {
 
     @Inject
     private RunContextFactory runContextFactory;
@@ -59,8 +57,7 @@ public class StartTest {
         assertThat(runContext.render(start.getTimeout()).as(Duration.class).orElseThrow(), is(Duration.ofMinutes(10)));
     }
 
-    @Test
-    void runWithoutWaitingReturnsStagingWithoutQueryingInstance() throws Exception {
+    private Start startTask(boolean waitUntilRunning) throws Exception {
         var start = spy(
             Start.builder()
                 .id("compute-start")
@@ -68,24 +65,40 @@ public class StartTest {
                 .projectId(Property.ofValue("my-project"))
                 .zone(Property.ofValue("us-central1-a"))
                 .instanceName(Property.ofValue("vm1"))
-                .waitUntilRunning(Property.ofValue(false))
+                .waitUntilRunning(Property.ofValue(waitUntilRunning))
                 .build()
         );
 
-        var client = mock(InstancesClient.class);
-        @SuppressWarnings("unchecked")
-        OperationFuture<Operation, Operation> future = mock(OperationFuture.class);
-        when(client.startAsync("my-project", "us-central1-a", "vm1")).thenReturn(future);
-
         doReturn(mock(GoogleCredentials.class)).when(start).credentials(any());
-        doReturn(client).when(start).instancesClient(any());
+        doReturn(compute()).when(start).computeClient(any());
+        return start;
+    }
 
-        var runContext = TestsUtils.mockRunContext(runContextFactory, start, ImmutableMap.of());
-        var output = start.run(runContext);
+    @Test
+    void runWaitsAndReturnsInstanceOutput() throws Exception {
+        wireMock.stubFor(post(urlPathEqualTo(INSTANCES + "/vm1/start")).willReturn(aResponse().withBody(operation("RUNNING"))));
+        wireMock.stubFor(get(urlPathEqualTo(OPERATIONS + "/op-1")).willReturn(aResponse().withBody(operation("DONE"))));
+        wireMock.stubFor(get(urlPathEqualTo(INSTANCES + "/vm1")).willReturn(aResponse().withBody(instance("RUNNING"))));
+
+        var start = startTask(true);
+        var output = start.run(TestsUtils.mockRunContext(runContextFactory, start, ImmutableMap.of()));
+
+        assertThat(output.getInstanceName(), is("vm1"));
+        assertThat(output.getInstanceId(), is("123"));
+        assertThat(output.getStatus(), is("RUNNING"));
+        assertThat(output.getExternalIp(), is("34.1.2.3"));
+    }
+
+    @Test
+    void runWithoutWaitingReturnsStagingWithoutQueryingInstance() throws Exception {
+        wireMock.stubFor(post(urlPathEqualTo(INSTANCES + "/vm1/start")).willReturn(aResponse().withBody(operation("PENDING"))));
+
+        var start = startTask(false);
+        var output = start.run(TestsUtils.mockRunContext(runContextFactory, start, ImmutableMap.of()));
 
         assertThat(output.getInstanceName(), is("vm1"));
         assertThat(output.getStatus(), is("STAGING"));
-        verify(client, never()).get(anyString(), anyString(), anyString());
+        wireMock.verify(0, getRequestedFor(urlPathEqualTo(INSTANCES + "/vm1")));
     }
 
     @Test

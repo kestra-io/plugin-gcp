@@ -1,9 +1,9 @@
 package io.kestra.plugin.gcp.vertexai;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
-
-import com.google.cloud.vertexai.api.GenerateContentResponse;
-import com.google.cloud.vertexai.generativeai.ContentMaker;
+import java.util.Map;
 
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
@@ -25,8 +25,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-
-import static io.kestra.core.utils.Rethrow.throwFunction;
 
 @SuperBuilder
 @ToString
@@ -118,34 +116,53 @@ public class ChatCompletion extends AbstractGenerativeAi implements RunnableTask
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
         var conn = this.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var vertexAI = this.buildVertexAI(conn, projectId, region)) {
-            var model = buildModel(modelId, vertexAI);
-            var chatSession = model.startChat();
+        try (var scope = GcpClientProxy.scope(conn)) {
+            var client = this.restClient(conn, region);
 
+            // Mirrors the SDK chat session: each exchange is appended to the history sent with the next message.
+            var conversation = new ArrayList<Map<String, Object>>();
             if (history != null) {
-                List<com.google.cloud.vertexai.api.Content> historyContents = history.stream()
-                    .map(throwFunction(message -> ContentMaker.fromString(runContext.render(message.content).as(String.class).orElseThrow())))
-                    .toList();
-                chatSession.setHistory(historyContents);
+                for (var message : history) {
+                    conversation.add(GenerateContentApi.textContent(runContext.render(message.content).as(String.class).orElseThrow()));
+                }
             }
 
+            var responses = new ArrayList<GenerateContentApi.Response>();
             if (context != null) {
-                chatSession.sendMessage(runContext.render(context));
+                responses.add(this.sendMessage(client, projectId, region, modelId, conversation, runContext.render(context)));
+            }
+            for (var message : messages) {
+                responses.add(this.sendMessage(client, projectId, region, modelId, conversation, runContext.render(message.content).as(String.class).orElseThrow()));
             }
 
-            List<GenerateContentResponse> responses = messages.stream()
-                .map(throwFunction(message -> chatSession.sendMessage(runContext.render(message.content).as(String.class).orElseThrow())))
-                .toList();
-
-            List<com.google.cloud.vertexai.api.Candidate> candidates = responses.stream().flatMap(response -> response.getCandidatesList().stream()).toList();
-            List<GenerateContentResponse.UsageMetadata> metadatas = responses.stream().map(response -> response.getUsageMetadata()).toList();
-
-            sendMetrics(runContext, metadatas);
+            var candidates = responses.stream().flatMap(response -> response.candidatesOrEmpty().stream()).toList();
+            sendMetrics(runContext, responses.stream().map(GenerateContentApi.Response::usageMetadata).toList());
 
             return Output.builder()
-                .predictions(candidates.stream().map(candidate -> AbstractGenerativeAi.Prediction.of(candidate)).toList())
+                .predictions(candidates.stream().map(Prediction::of).toList())
                 .build();
         }
+    }
+
+    private GenerateContentApi.Response sendMessage(
+        VertexAiRestClient client,
+        String projectId,
+        String region,
+        String modelId,
+        List<Map<String, Object>> conversation,
+        String message) throws IOException {
+        conversation.add(GenerateContentApi.textContent(message));
+        var response = this.generateContent(client, projectId, region, modelId, List.copyOf(conversation));
+
+        var candidate = response.candidatesOrEmpty().stream().findFirst();
+        if (candidate.isPresent() && !candidate.get().parts().isEmpty() && !BLOCKING_FINISH_REASONS.contains(candidate.get().finishReasonOrDefault())) {
+            conversation.add(GenerateContentApi.content(GenerateContentApi.ROLE_MODEL, List.of(GenerateContentApi.textPart(candidate.get().text()))));
+        } else {
+            // a reply that cannot be replayed must not leave two user turns back to back, so drop the question too.
+            conversation.removeLast();
+        }
+
+        return response;
     }
 
     @Builder

@@ -82,24 +82,23 @@ public class Stop extends AbstractComputeTask implements RunnableTask<AbstractCo
 
             logger.info("Stopping Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-            try (var client = this.instancesClient(conn)) {
-                var operationFuture = client.stopAsync(rProjectId, rZone, rInstanceName);
+            var compute = this.computeClient(conn);
+            var operation = execute(compute.instances().stop(rProjectId, rZone, rInstanceName), "stop", rInstanceName);
 
-                if (!rWaitUntilStopped) {
-                    // not waiting, so skip the GET (it'd just show the old status).
-                    return AbstractComputeTask.Output.builder()
-                        .instanceName(rInstanceName)
-                        .status("STOPPING")
-                        .build();
-                }
-
-                this.awaitOperation(operationFuture, rTimeout, rInstanceName, "stop");
-
-                var instance = client.get(rProjectId, rZone, rInstanceName);
-                logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
-
-                return this.instanceOutput(instance);
+            if (!rWaitUntilStopped) {
+                // not waiting, so skip the GET (it'd just show the old status).
+                return AbstractComputeTask.Output.builder()
+                    .instanceName(rInstanceName)
+                    .status("STOPPING")
+                    .build();
             }
+
+            this.awaitOperation(compute, rProjectId, rZone, operation, rTimeout, rInstanceName, "stop");
+
+            var instance = execute(compute.instances().get(rProjectId, rZone, rInstanceName), "stop", rInstanceName);
+            logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
+
+            return this.instanceOutput(instance);
         }
     }
 }

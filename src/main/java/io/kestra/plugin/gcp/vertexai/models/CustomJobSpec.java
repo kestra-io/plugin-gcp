@@ -1,6 +1,9 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -13,8 +16,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
-
-import static io.kestra.core.utils.Rethrow.throwFunction;
 
 @Getter
 @Builder
@@ -71,38 +72,39 @@ public class CustomJobSpec {
     @PluginProperty(dynamic = false, group = "advanced")
     private GcsDestination baseOutputDirectory;
 
-    public com.google.cloud.aiplatform.v1.CustomJobSpec to(RunContext runContext) throws IllegalVariableEvaluationException {
-        com.google.cloud.aiplatform.v1.CustomJobSpec.Builder builder = com.google.cloud.aiplatform.v1.CustomJobSpec.newBuilder();
+    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
+        var json = new LinkedHashMap<String, Object>();
 
-        this.workerPoolSpecs
-            .stream()
-            .map(throwFunction(workerPoolSpec -> workerPoolSpec.to(runContext)))
-            .forEach(builder::addWorkerPoolSpecs);
+        var rWorkerPoolSpecs = new ArrayList<Map<String, Object>>();
+        for (var workerPoolSpec : this.workerPoolSpecs) {
+            rWorkerPoolSpecs.add(workerPoolSpec.to(runContext));
+        }
+        json.put("workerPoolSpecs", rWorkerPoolSpecs);
 
         if (this.getServiceAccount() != null) {
-            builder.setServiceAccount(runContext.render(this.getServiceAccount()).as(String.class).orElseThrow());
+            json.put("serviceAccount", runContext.render(this.getServiceAccount()).as(String.class).orElseThrow());
         }
 
         if (this.getNetwork() != null) {
-            builder.setNetwork(runContext.render(this.getNetwork()).as(String.class).orElseThrow());
+            json.put("network", runContext.render(this.getNetwork()).as(String.class).orElseThrow());
         }
 
         if (this.getTensorboard() != null) {
-            builder.setTensorboard(runContext.render(this.getTensorboard()).as(String.class).orElseThrow());
+            json.put("tensorboard", runContext.render(this.getTensorboard()).as(String.class).orElseThrow());
         }
 
         if (this.getEnableWebAccess() != null) {
-            builder.setEnableWebAccess(runContext.render(this.getEnableWebAccess()).as(Boolean.class).orElseThrow());
+            json.put("enableWebAccess", runContext.render(this.getEnableWebAccess()).as(Boolean.class).orElseThrow());
         }
 
         if (this.getScheduling() != null) {
-            builder.setScheduling(this.getScheduling().to(runContext));
+            json.put("scheduling", this.getScheduling().to(runContext));
         }
 
         if (this.getBaseOutputDirectory() != null) {
-            builder.setBaseOutputDirectory(this.getBaseOutputDirectory().to(runContext));
+            json.put("baseOutputDirectory", this.getBaseOutputDirectory().to(runContext));
         }
 
-        return builder.build();
+        return json;
     }
 }

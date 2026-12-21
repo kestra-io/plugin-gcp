@@ -49,6 +49,11 @@ configurations.all {
     }
 }
 
+// grpc-xds only serves xDS/DirectPath, which no client here enables (~11 MB compressed).
+configurations.matching { it.name in ['runtimeClasspath', 'testRuntimeClasspath'] }.configureEach {
+    exclude group: 'io.grpc', module: 'grpc-xds'
+}
+
 dependencies {
     // Platform
     annotationProcessor enforcedPlatform("io.kestra:platform:$kestraVersion")
@@ -90,14 +95,12 @@ dependencies {
     api 'com.google.cloud:google-cloud-bigquerydatatransfer'
     api 'com.google.apis:google-api-services-dataflow:v1b3-rev20240430-2.0.0'
     api 'com.google.cloud:google-cloud-container'
-    api 'com.google.cloud:google-cloud-aiplatform'
     api 'com.google.cloud:google-cloud-logging'
     api 'com.google.cloud:google-cloud-firestore'
     api 'com.google.cloud:google-cloud-pubsub'
     api 'com.google.cloud:google-cloud-dataproc'
-    api 'com.google.cloud:google-cloud-vertexai'
     api 'com.google.cloud:google-cloud-dataform'
-    api 'com.google.cloud:google-cloud-compute'
+    api 'com.google.apis:google-api-services-compute:v1-rev20261016-2.0.0'
     api 'com.google.cloud:google-cloud-billing'
     api 'com.google.cloud:google-cloud-billingbudgets'
     api 'com.google.cloud:google-cloud-asset'
@@ -233,6 +236,10 @@ shadowJar {
     // provider and breaking every grpc-based client (GKE ClusterMetadata, etc.) at runtime.
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
+
+    // Keep linux-x86_64 and linux-aarch_64 only; other platforms fall back to the JDK TLS provider.
+    exclude 'META-INF/native/*osx*', 'META-INF/native/*windows*', 'META-INF/native/*.dll',
+            'META-INF/native/*.dylib', 'META-INF/native/*.jnilib'
 }
 
 // Regression guard for the pick_first bug (see PR fixing duplicatesStrategy above): loads the
@@ -256,6 +263,51 @@ tasks.register("verifyShadedGrpcLoadBalancers") {
     }
 }
 check.dependsOn verifyShadedGrpcLoadBalancers
+
+// Guard for the grpc-xds exclusion: every io.grpc service provider listed in the shaded jar must still have its
+// class (no dangling xds entries), and a Bigtable, Spanner and Pub/Sub client class must initialize without xds.
+tasks.register("verifyShadedClients") {
+    dependsOn shadowJar
+    doLast {
+        def jarFile = shadowJar.archiveFile.get().asFile
+        def zip = new java.util.zip.ZipFile(jarFile)
+        try {
+            zip.entries().findAll { it.name.startsWith("META-INF/services/io.grpc.") }.each { entry ->
+                zip.getInputStream(entry).readLines()
+                    .collect { it.replaceAll(/#.*/, '').trim() }
+                    .findAll { !it.isEmpty() }
+                    .each { provider ->
+                        if (zip.getEntry(provider.replace('.', '/') + ".class") == null) {
+                            throw new GradleException("${entry.name} lists ${provider}, which is missing from ${jarFile.name}")
+                        }
+                    }
+            }
+        } finally {
+            zip.close()
+        }
+
+        def loader = new URLClassLoader([jarFile.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader())
+        [
+            "com.google.cloud.bigtable.data.v2.BigtableDataSettings",
+            "com.google.cloud.spanner.SpannerOptions",
+            "com.google.cloud.pubsub.v1.Publisher",
+            "com.google.api.gax.grpc.InstantiatingGrpcChannelProvider"
+        ].each { className ->
+            try {
+                Class.forName(className, true, loader)
+            } catch (Throwable e) {
+                throw new GradleException("${className} cannot be initialized from ${jarFile.name}, a class it needs was probably excluded (grpc-xds?): ${e}")
+            }
+        }
+
+        // building a channel resolves the default ManagedChannelProvider and NameResolver without connecting
+        def builderClass = loader.loadClass("io.grpc.ManagedChannelBuilder")
+        def channelClass = loader.loadClass("io.grpc.ManagedChannel")
+        def channel = builderClass.getMethod("build").invoke(builderClass.getMethod("forTarget", String).invoke(null, "localhost:1"))
+        channelClass.getMethod("shutdownNow").invoke(channel)
+    }
+}
+check.dependsOn verifyShadedClients
 
 
 /**********************************************************************************************************************\

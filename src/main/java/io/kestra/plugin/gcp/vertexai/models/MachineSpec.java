@@ -1,6 +1,10 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -9,7 +13,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @Getter
 @Builder
@@ -35,15 +38,13 @@ public class MachineSpec {
     @Schema(
         title = "The type of accelerator(s) that may be attached to the machine"
     )
-    private Property<com.google.cloud.aiplatform.v1.AcceleratorType> acceleratorType;
+    private Property<AcceleratorType> acceleratorType;
 
-    public com.google.cloud.aiplatform.v1.MachineSpec to(RunContext runContext) throws IllegalVariableEvaluationException {
-        com.google.cloud.aiplatform.v1.MachineSpec.Builder builder = com.google.cloud.aiplatform.v1.MachineSpec.newBuilder()
-            .setMachineType(runContext.render(this.getMachineType()).as(String.class).orElseThrow());
-
-        runContext.render(this.getAcceleratorCount()).as(Integer.class).ifPresent(builder::setAcceleratorCount);
-        runContext.render(this.getAcceleratorType()).as(com.google.cloud.aiplatform.v1.AcceleratorType.class).ifPresent(builder::setAcceleratorType);
-
-        return builder.build();
+    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
+        var json = new LinkedHashMap<String, Object>();
+        json.put("machineType", runContext.render(this.getMachineType()).as(String.class).orElseThrow());
+        runContext.render(this.getAcceleratorCount()).as(Integer.class).ifPresent(count -> json.put("acceleratorCount", count));
+        runContext.render(this.getAcceleratorType()).as(AcceleratorType.class).ifPresent(type -> json.put("acceleratorType", type.name()));
+        return json;
     }
 }
