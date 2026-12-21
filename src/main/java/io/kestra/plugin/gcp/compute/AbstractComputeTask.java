@@ -1,29 +1,32 @@
 package io.kestra.plugin.gcp.compute;
 
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.google.api.gax.core.FixedCredentialsProvider;
-import com.google.api.gax.longrunning.OperationFuture;
-import com.google.cloud.compute.v1.AccessConfig;
-import com.google.cloud.compute.v1.Instance;
-import com.google.cloud.compute.v1.InstancesClient;
-import com.google.cloud.compute.v1.InstancesSettings;
-import com.google.cloud.compute.v1.NetworkInterface;
-import com.google.cloud.compute.v1.Operation;
+import com.google.api.client.googleapis.json.GoogleJsonResponseException;
+import com.google.api.client.googleapis.services.AbstractGoogleClientRequest;
+import com.google.api.client.json.gson.GsonFactory;
+import com.google.api.services.compute.Compute;
+import com.google.api.services.compute.model.AccessConfig;
+import com.google.api.services.compute.model.Instance;
+import com.google.api.services.compute.model.NetworkInterface;
+import com.google.api.services.compute.model.Operation;
+import com.google.auth.http.HttpCredentialsAdapter;
 
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.services.ReadRetry;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
@@ -46,7 +49,9 @@ public abstract class AbstractComputeTask extends AbstractTask {
 
     protected static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(10);
 
-    private static final Duration KILL_ACK_TIMEOUT = Duration.ofSeconds(30);
+    // Same curve as the gax LRO poller: 500ms, x1.5, capped at 20s.
+    private static final long POLL_START_MILLIS = 500;
+    private static final long POLL_MAX_MILLIS = 20_000;
 
     @NotNull
     @Schema(
@@ -81,12 +86,47 @@ public abstract class AbstractComputeTask extends AbstractTask {
     @Builder.Default
     private final AtomicBoolean isKilled = new AtomicBoolean(false);
 
-    protected InstancesClient instancesClient(GcpConnection conn) throws IOException {
-        var settings = GcpClientProxy.applyHttpJson(InstancesSettings.newBuilder(), conn)
-            .setCredentialsProvider(FixedCredentialsProvider.create(conn.credentials()))
-            .build();
+    // Deadline of the operation being awaited, so each call can be capped to the time left. MAX_VALUE means none.
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @Builder.Default
+    private final AtomicLong deadlineNanos = new AtomicLong(Long.MAX_VALUE);
 
-        return InstancesClient.create(settings);
+    private long remainingMillis() {
+        var deadline = deadlineNanos.get();
+        return deadline == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(1, Duration.ofNanos(deadline - System.nanoTime()).toMillis());
+    }
+
+    protected Compute computeClient(GcpConnection conn) throws IOException, GeneralSecurityException {
+        var transport = GcpClientProxy.httpTransport(conn);
+        var credentialsAdapter = new HttpCredentialsAdapter(conn.credentials());
+
+        return new Compute.Builder(transport, GsonFactory.getDefaultInstance(), request ->
+        {
+            credentialsAdapter.initialize(request);
+            var left = remainingMillis();
+            ReadRetry.apply(request, left);
+            request.setConnectTimeout((int) Math.min(30000, left));
+            request.setReadTimeout((int) Math.min(60000, left));
+        })
+            .setApplicationName("Kestra")
+            .build();
+    }
+
+    protected static <T> T execute(AbstractGoogleClientRequest<T> request, String action, String instanceName) throws IOException {
+        try {
+            return request.execute();
+        } catch (GoogleJsonResponseException e) {
+            throw failure(e, action, instanceName);
+        }
+    }
+
+    protected static IllegalStateException failure(GoogleJsonResponseException e, String action, String instanceName) {
+        var message = e.getDetails() != null ? e.getDetails().getMessage() : e.getStatusMessage();
+        return new IllegalStateException(
+            "Failed to " + action + " instance '" + instanceName + "': HTTP " + e.getStatusCode() + " " + message,
+            e
+        );
     }
 
     // cleanup to run if the task is killed.
@@ -104,27 +144,34 @@ public abstract class AbstractComputeTask extends AbstractTask {
         }
     }
 
-    protected void awaitOperation(OperationFuture<Operation, Operation> operationFuture, Duration timeout, String instanceName, String action) throws Exception {
-        Operation operation;
+    protected void awaitOperation(Compute compute, String projectId, String zone, Operation operation, Duration timeout, String instanceName, String action)
+        throws IOException, InterruptedException, TimeoutException {
+        var deadline = System.nanoTime() + timeout.toNanos();
+        var current = operation;
+        var interval = POLL_START_MILLIS;
+        deadlineNanos.set(deadline);
         try {
-            operation = operationFuture.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            throw new TimeoutException("Timed out after " + timeout + " waiting to " + action + " instance '" + instanceName + "'.");
-        } catch (ExecutionException e) {
-            var cause = e.getCause() != null ? e.getCause() : e;
-            throw new IllegalStateException("Failed to " + action + " instance '" + instanceName + "': " + cause.getMessage(), cause);
+            while (!"DONE".equals(current.getStatus())) {
+                if (System.nanoTime() - deadline >= 0) {
+                    throw new TimeoutException("Timed out after " + timeout + " waiting to " + action + " instance '" + instanceName + "'.");
+                }
+                Thread.sleep(Math.min(interval, remainingMillis()));
+                interval = Math.min(POLL_MAX_MILLIS, interval * 3 / 2);
+                current = execute(compute.zoneOperations().get(projectId, zone, current.getName()), action, instanceName);
+            }
+        } finally {
+            deadlineNanos.set(Long.MAX_VALUE);
         }
 
-        checkOperationError(operation);
+        checkOperationError(current);
     }
 
     protected void safelyStop(RunContext runContext, String projectId, String zone, String instanceName) {
         try {
             var conn = this.gcpConnection(runContext);
-            try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
+            try (var scope = GcpClientProxy.scope(conn)) {
                 runContext.logger().warn("Task killed, stopping instance '{}' to stop billing", instanceName);
-                // wait for the request to land, close() below won't flush it for us.
-                client.stopAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                execute(this.computeClient(conn).instances().stop(projectId, zone, instanceName), "stop", instanceName);
             }
         } catch (Exception e) {
             runContext.logger().warn("Could not stop instance '{}' on kill: {}", instanceName, e.getMessage());
@@ -134,10 +181,9 @@ public abstract class AbstractComputeTask extends AbstractTask {
     protected void safelyDelete(RunContext runContext, String projectId, String zone, String instanceName) {
         try {
             var conn = this.gcpConnection(runContext);
-            try (var scope = GcpClientProxy.scope(conn); var client = this.instancesClient(conn)) {
+            try (var scope = GcpClientProxy.scope(conn)) {
                 runContext.logger().warn("Task killed, deleting instance '{}' to stop billing", instanceName);
-                // wait for the request to land, close() below won't flush it for us.
-                client.deleteAsync(projectId, zone, instanceName).getInitialFuture().get(KILL_ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                execute(this.computeClient(conn).instances().delete(projectId, zone, instanceName), "delete", instanceName);
             }
         } catch (Exception e) {
             runContext.logger().warn("Could not delete instance '{}' on kill: {}", instanceName, e.getMessage());
@@ -146,8 +192,9 @@ public abstract class AbstractComputeTask extends AbstractTask {
 
     // compute ops don't throw on failure, they hand back an operation with the error inside.
     protected static void checkOperationError(Operation operation) {
-        if (operation.hasError()) {
-            var message = operation.getError().getErrorsList().stream()
+        if (operation.getError() != null) {
+            var errors = Optional.ofNullable(operation.getError().getErrors()).orElse(List.of());
+            var message = errors.stream()
                 .map(error -> error.getCode() + ": " + error.getMessage())
                 .collect(Collectors.joining("; "));
 
@@ -156,8 +203,8 @@ public abstract class AbstractComputeTask extends AbstractTask {
     }
 
     protected static String externalIp(Instance instance) {
-        return instance.getNetworkInterfacesList().stream()
-            .flatMap(networkInterface -> networkInterface.getAccessConfigsList().stream())
+        return Optional.ofNullable(instance.getNetworkInterfaces()).orElse(List.of()).stream()
+            .flatMap(networkInterface -> Optional.ofNullable(networkInterface.getAccessConfigs()).orElse(List.of()).stream())
             .map(AccessConfig::getNatIP)
             .filter(ip -> ip != null && !ip.isEmpty())
             .findFirst()
@@ -165,7 +212,7 @@ public abstract class AbstractComputeTask extends AbstractTask {
     }
 
     protected static String internalIp(Instance instance) {
-        return instance.getNetworkInterfacesList().stream()
+        return Optional.ofNullable(instance.getNetworkInterfaces()).orElse(List.of()).stream()
             .map(NetworkInterface::getNetworkIP)
             .filter(ip -> ip != null && !ip.isEmpty())
             .findFirst()
@@ -175,7 +222,7 @@ public abstract class AbstractComputeTask extends AbstractTask {
     protected Output instanceOutput(Instance instance) {
         return Output.builder()
             .instanceName(instance.getName())
-            .instanceId(String.valueOf(instance.getId()))
+            .instanceId(instance.getId() == null ? null : instance.getId().toString())
             .status(instance.getStatus())
             .externalIp(externalIp(instance))
             .internalIp(internalIp(instance))

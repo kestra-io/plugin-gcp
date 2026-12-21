@@ -97,7 +97,7 @@ dependencies {
     api 'com.google.cloud:google-cloud-dataproc'
     api 'com.google.cloud:google-cloud-vertexai'
     api 'com.google.cloud:google-cloud-dataform'
-    api 'com.google.cloud:google-cloud-compute'
+    api 'com.google.apis:google-api-services-compute:v1-rev20261016-2.0.0'
     api 'com.google.cloud:google-cloud-billing'
     api 'com.google.cloud:google-cloud-billingbudgets'
     api 'com.google.cloud:google-cloud-asset'
@@ -256,6 +256,53 @@ tasks.register("verifyShadedGrpcLoadBalancers") {
     }
 }
 check.dependsOn verifyShadedGrpcLoadBalancers
+
+// Every io.grpc service provider listed in the shaded jar must still have its class, and the clients that can
+// pick the xDS/DirectPath resolvers (Bigtable, Spanner) must find those provider classes in the jar.
+tasks.register("verifyShadedClients") {
+    dependsOn shadowJar
+    doLast {
+        def jarFile = shadowJar.archiveFile.get().asFile
+        def zip = new java.util.zip.ZipFile(jarFile)
+        try {
+            zip.entries().findAll { it.name.startsWith("META-INF/services/io.grpc.") }.each { entry ->
+                zip.getInputStream(entry).readLines()
+                    .collect { it.replaceAll(/#.*/, '').trim() }
+                    .findAll { !it.isEmpty() }
+                    .each { provider ->
+                        if (zip.getEntry(provider.replace('.', '/') + ".class") == null) {
+                            throw new GradleException("${entry.name} lists ${provider}, which is missing from ${jarFile.name}")
+                        }
+                    }
+            }
+        } finally {
+            zip.close()
+        }
+
+        def loader = new URLClassLoader([jarFile.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader())
+        [
+            "com.google.cloud.bigtable.data.v2.BigtableDataSettings",
+            "com.google.cloud.spanner.SpannerOptions",
+            "com.google.cloud.pubsub.v1.Publisher",
+            "com.google.api.gax.grpc.InstantiatingGrpcChannelProvider",
+            "io.grpc.xds.XdsNameResolverProvider",
+            "io.grpc.googleapis.GoogleCloudToProdNameResolverProvider"
+        ].each { className ->
+            try {
+                Class.forName(className, true, loader)
+            } catch (Throwable e) {
+                throw new GradleException("${className} cannot be initialized from ${jarFile.name}, a class it needs is probably missing: ${e}")
+            }
+        }
+
+        // building a channel resolves the default ManagedChannelProvider and NameResolver without connecting
+        def builderClass = loader.loadClass("io.grpc.ManagedChannelBuilder")
+        def channelClass = loader.loadClass("io.grpc.ManagedChannel")
+        def channel = builderClass.getMethod("build").invoke(builderClass.getMethod("forTarget", String).invoke(null, "localhost:1"))
+        channelClass.getMethod("shutdownNow").invoke(channel)
+    }
+}
+check.dependsOn verifyShadedClients
 
 
 /**********************************************************************************************************************\

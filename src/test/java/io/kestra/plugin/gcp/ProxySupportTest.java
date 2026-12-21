@@ -153,7 +153,7 @@ class ProxySupportTest {
                     .serviceAccount(sa).proxy(proxy).build()
             ),
             scenario(
-                "compute (HttpJson)",
+                "compute (google-api-client)",
                 "compute.googleapis.com:443",
                 (sa, proxy) -> Stop.builder()
                     .id("proxy-" + IdUtils.create()).type(Stop.class.getName())

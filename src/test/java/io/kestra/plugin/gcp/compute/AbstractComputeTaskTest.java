@@ -1,15 +1,14 @@
 package io.kestra.plugin.gcp.compute;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
-import com.google.cloud.compute.v1.AccessConfig;
-import com.google.cloud.compute.v1.Error;
-import com.google.cloud.compute.v1.Errors;
-import com.google.cloud.compute.v1.Instance;
-import com.google.cloud.compute.v1.NetworkInterface;
-import com.google.cloud.compute.v1.Operation;
+import com.google.api.services.compute.model.AccessConfig;
+import com.google.api.services.compute.model.Instance;
+import com.google.api.services.compute.model.NetworkInterface;
+import com.google.api.services.compute.model.Operation;
 
 import io.kestra.core.models.property.Property;
 
@@ -60,14 +59,13 @@ class AbstractComputeTaskTest {
 
     @Test
     void externalIpReturnsFirstNatIp() {
-        var instance = Instance.newBuilder()
-            .addNetworkInterfaces(
-                NetworkInterface.newBuilder()
+        var instance = new Instance().setNetworkInterfaces(
+            List.of(
+                new NetworkInterface()
                     .setNetworkIP("10.0.0.5")
-                    .addAccessConfigs(AccessConfig.newBuilder().setNatIP("34.1.2.3").build())
-                    .build()
+                    .setAccessConfigs(List.of(new AccessConfig().setNatIP("34.1.2.3")))
             )
-            .build();
+        );
 
         assertThat(AbstractComputeTask.externalIp(instance), is("34.1.2.3"));
         assertThat(AbstractComputeTask.internalIp(instance), is("10.0.0.5"));
@@ -75,9 +73,7 @@ class AbstractComputeTaskTest {
 
     @Test
     void externalIpIsNullWhenNoAccessConfig() {
-        var instance = Instance.newBuilder()
-            .addNetworkInterfaces(NetworkInterface.newBuilder().setNetworkIP("10.0.0.5").build())
-            .build();
+        var instance = new Instance().setNetworkInterfaces(List.of(new NetworkInterface().setNetworkIP("10.0.0.5")));
 
         assertThat(AbstractComputeTask.externalIp(instance), is(nullValue()));
         assertThat(AbstractComputeTask.internalIp(instance), is("10.0.0.5"));
@@ -85,20 +81,18 @@ class AbstractComputeTaskTest {
 
     @Test
     void checkOperationErrorPassesWhenNoError() {
-        var operation = Operation.newBuilder().setStatus(Operation.Status.DONE).build();
+        var operation = new Operation().setStatus("DONE");
 
         AbstractComputeTask.checkOperationError(operation);
     }
 
     @Test
     void checkOperationErrorThrowsWhenOperationFailed() {
-        var operation = Operation.newBuilder()
-            .setError(
-                Error.newBuilder()
-                    .addErrors(Errors.newBuilder().setCode("QUOTA_EXCEEDED").setMessage("Not enough quota").build())
-                    .build()
+        var operation = new Operation().setError(
+            new Operation.Error().setErrors(
+                List.of(new Operation.Error.Errors().setCode("QUOTA_EXCEEDED").setMessage("Not enough quota"))
             )
-            .build();
+        );
 
         var exception = assertThrows(IllegalStateException.class, () -> AbstractComputeTask.checkOperationError(operation));
         assertThat(exception.getMessage(), is("Compute Engine operation failed: QUOTA_EXCEEDED: Not enough quota"));

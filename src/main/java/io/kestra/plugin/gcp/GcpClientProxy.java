@@ -1,7 +1,10 @@
 package io.kestra.plugin.gcp;
 
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 
+import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
+import com.google.api.client.http.HttpTransport;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.httpjson.InstantiatingHttpJsonChannelProvider;
@@ -52,6 +55,11 @@ public final class GcpClientProxy {
 
     public static HttpTransportOptions httpTransportOptions(GcpConnection conn) {
         return HttpTransportOptions.newBuilder().setHttpTransportFactory(conn.transportFactory()).build();
+    }
+
+    // GoogleNetHttpTransport cannot send proxy credentials, so the proxied transport is used when a proxy is set.
+    public static HttpTransport httpTransport(GcpConnection conn) throws IOException, GeneralSecurityException {
+        return hasProxy(conn) ? conn.transportFactory().create() : GoogleNetHttpTransport.newTrustedTransport();
     }
 
     // Keeps the endpoint and pool of `current`; DirectPath is disabled because it would bypass the proxy.

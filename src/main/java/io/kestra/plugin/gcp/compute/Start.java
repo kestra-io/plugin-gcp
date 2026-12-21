@@ -76,26 +76,25 @@ public class Start extends AbstractComputeTask implements RunnableTask<AbstractC
 
             logger.info("Starting Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-            try (var client = this.instancesClient(conn)) {
-                var operationFuture = client.startAsync(rProjectId, rZone, rInstanceName);
+            var compute = this.computeClient(conn);
+            var operation = execute(compute.instances().start(rProjectId, rZone, rInstanceName), "start", rInstanceName);
 
-                this.onKill(() -> this.safelyStop(runContext, rProjectId, rZone, rInstanceName));
+            this.onKill(() -> this.safelyStop(runContext, rProjectId, rZone, rInstanceName));
 
-                if (!rWaitUntilRunning) {
-                    // not waiting, so skip the GET (it'd just show the old status).
-                    return AbstractComputeTask.Output.builder()
-                        .instanceName(rInstanceName)
-                        .status("STAGING")
-                        .build();
-                }
-
-                this.awaitOperation(operationFuture, rTimeout, rInstanceName, "start");
-
-                var instance = client.get(rProjectId, rZone, rInstanceName);
-                logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
-
-                return this.instanceOutput(instance);
+            if (!rWaitUntilRunning) {
+                // not waiting, so skip the GET (it'd just show the old status).
+                return AbstractComputeTask.Output.builder()
+                    .instanceName(rInstanceName)
+                    .status("STAGING")
+                    .build();
             }
+
+            this.awaitOperation(compute, rProjectId, rZone, operation, rTimeout, rInstanceName, "start");
+
+            var instance = execute(compute.instances().get(rProjectId, rZone, rInstanceName), "start", rInstanceName);
+            logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
+
+            return this.instanceOutput(instance);
         }
     }
 }

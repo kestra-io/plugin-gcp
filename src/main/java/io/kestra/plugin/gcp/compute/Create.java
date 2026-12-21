@@ -5,15 +5,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.google.cloud.compute.v1.AccessConfig;
-import com.google.cloud.compute.v1.AttachedDisk;
-import com.google.cloud.compute.v1.AttachedDiskInitializeParams;
-import com.google.cloud.compute.v1.Instance;
-import com.google.cloud.compute.v1.Items;
-import com.google.cloud.compute.v1.Metadata;
-import com.google.cloud.compute.v1.NetworkInterface;
-import com.google.cloud.compute.v1.Scheduling;
-import com.google.cloud.compute.v1.Tags;
+import com.google.api.services.compute.model.AccessConfig;
+import com.google.api.services.compute.model.AttachedDisk;
+import com.google.api.services.compute.model.AttachedDiskInitializeParams;
+import com.google.api.services.compute.model.Instance;
+import com.google.api.services.compute.model.Metadata;
+import com.google.api.services.compute.model.NetworkInterface;
+import com.google.api.services.compute.model.Scheduling;
+import com.google.api.services.compute.model.Tags;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.Example;
@@ -177,27 +176,26 @@ public class Create extends AbstractComputeTask implements RunnableTask<Abstract
 
             logger.info("Creating Compute Engine instance '{}' in zone '{}'", rInstanceName, rZone);
 
-            try (var client = this.instancesClient(conn)) {
-                var operationFuture = client.insertAsync(rProjectId, rZone, instanceResource);
+            var compute = this.computeClient(conn);
+            var operation = execute(compute.instances().insert(rProjectId, rZone, instanceResource), "create", rInstanceName);
 
-                // killed mid-create? delete the half-built VM so it stops billing.
-                this.onKill(() -> this.safelyDelete(runContext, rProjectId, rZone, rInstanceName));
+            // killed mid-create? delete the half-built VM so it stops billing.
+            this.onKill(() -> this.safelyDelete(runContext, rProjectId, rZone, rInstanceName));
 
-                if (!rWaitUntilRunning) {
-                    // not waiting, so don't GET a VM that might not exist yet.
-                    return Output.builder()
-                        .instanceName(rInstanceName)
-                        .status("PROVISIONING")
-                        .build();
-                }
-
-                this.awaitOperation(operationFuture, rTimeout, rInstanceName, "create");
-
-                var instance = client.get(rProjectId, rZone, rInstanceName);
-                logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
-
-                return this.instanceOutput(instance);
+            if (!rWaitUntilRunning) {
+                // not waiting, so don't GET a VM that might not exist yet.
+                return Output.builder()
+                    .instanceName(rInstanceName)
+                    .status("PROVISIONING")
+                    .build();
             }
+
+            this.awaitOperation(compute, rProjectId, rZone, operation, rTimeout, rInstanceName, "create");
+
+            var instance = execute(compute.instances().get(rProjectId, rZone, rInstanceName), "create", rInstanceName);
+            logger.info("Compute Engine instance '{}' is now '{}'", rInstanceName, instance.getStatus());
+
+            return this.instanceOutput(instance);
         }
     }
 
@@ -205,18 +203,13 @@ public class Create extends AbstractComputeTask implements RunnableTask<Abstract
         var rMachineType = runContext.render(this.machineType).as(String.class).orElseThrow();
         var rSourceImage = runContext.render(this.sourceImage).as(String.class).orElseThrow();
 
-        var bootDisk = AttachedDisk.newBuilder()
+        var bootDisk = new AttachedDisk()
             .setBoot(true)
             .setAutoDelete(true)
             .setInitializeParams(this.buildDiskInitializeParams(runContext, zone, rSourceImage));
 
-        var networkInterface = NetworkInterface.newBuilder()
-            .addAccessConfigs(
-                AccessConfig.newBuilder()
-                    .setName("External NAT")
-                    .setType("ONE_TO_ONE_NAT")
-                    .build()
-            );
+        var networkInterface = new NetworkInterface()
+            .setAccessConfigs(List.of(new AccessConfig().setName("External NAT").setType("ONE_TO_ONE_NAT")));
 
         if (this.subnetworkName != null) {
             networkInterface.setSubnetwork(runContext.render(this.subnetworkName).as(String.class).orElseThrow());
@@ -230,51 +223,47 @@ public class Create extends AbstractComputeTask implements RunnableTask<Abstract
             networkInterface.setNetwork(DEFAULT_NETWORK);
         }
 
-        var instanceBuilder = Instance.newBuilder()
+        var instance = new Instance()
             .setName(instanceName)
             .setMachineType("zones/" + zone + "/machineTypes/" + rMachineType)
-            .addDisks(bootDisk)
-            .addNetworkInterfaces(networkInterface)
-            .setScheduling(
-                Scheduling.newBuilder()
-                    .setPreemptible(runContext.render(this.preemptible).as(Boolean.class).orElse(false))
-                    .build()
-            );
+            .setDisks(List.of(bootDisk))
+            .setNetworkInterfaces(List.of(networkInterface))
+            .setScheduling(new Scheduling().setPreemptible(runContext.render(this.preemptible).as(Boolean.class).orElse(false)));
 
         if (this.tags != null) {
             var rTags = runContext.render(this.tags).asList(String.class);
             if (!rTags.isEmpty()) {
-                instanceBuilder.setTags(Tags.newBuilder().addAllItems(rTags).build());
+                instance.setTags(new Tags().setItems(rTags));
             }
         }
 
-        var metadataItems = new ArrayList<Items>();
+        var metadataItems = new ArrayList<Metadata.Items>();
         if (this.metadata != null) {
             runContext.render(this.metadata).asMap(String.class, String.class)
-                .forEach((key, value) -> metadataItems.add(Items.newBuilder().setKey(key).setValue(value).build()));
+                .forEach((key, value) -> metadataItems.add(new Metadata.Items().setKey(key).setValue(value)));
         }
         if (this.startupScript != null) {
             var rStartupScript = runContext.render(this.startupScript).as(String.class).orElseThrow();
-            metadataItems.add(Items.newBuilder().setKey("startup-script").setValue(rStartupScript).build());
+            metadataItems.add(new Metadata.Items().setKey("startup-script").setValue(rStartupScript));
         }
         if (!metadataItems.isEmpty()) {
-            instanceBuilder.setMetadata(Metadata.newBuilder().addAllItems(metadataItems).build());
+            instance.setMetadata(new Metadata().setItems(metadataItems));
         }
 
-        return instanceBuilder.build();
+        return instance;
     }
 
     private AttachedDiskInitializeParams buildDiskInitializeParams(RunContext runContext, String zone, String sourceImage) throws IllegalVariableEvaluationException {
-        var builder = AttachedDiskInitializeParams.newBuilder().setSourceImage(sourceImage);
+        var params = new AttachedDiskInitializeParams().setSourceImage(sourceImage);
 
         if (this.diskSizeGb != null) {
-            builder.setDiskSizeGb(runContext.render(this.diskSizeGb).as(Integer.class).orElseThrow());
+            params.setDiskSizeGb(runContext.render(this.diskSizeGb).as(Integer.class).orElseThrow().longValue());
         }
 
         if (this.diskType != null) {
-            builder.setDiskType("zones/" + zone + "/diskTypes/" + runContext.render(this.diskType).as(String.class).orElseThrow());
+            params.setDiskType("zones/" + zone + "/diskTypes/" + runContext.render(this.diskType).as(String.class).orElseThrow());
         }
 
-        return builder.build();
+        return params;
     }
 }
