@@ -1,5 +1,7 @@
 package io.kestra.plugin.gcp.services;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,5 +77,50 @@ class ReadRetryTest {
 
         assertThrows(HttpResponseException.class, () -> factory.buildPostRequest(url(), null).execute());
         wireMock.verify(1, postRequestedFor(urlPathEqualTo("/resource")));
+    }
+
+    @Test
+    void retriesAGetThatTimesOutWhileReading() throws Exception {
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("slow").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(200).withBody("late").withFixedDelay(1500)).willSetStateTo("fast")
+        );
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("slow").whenScenarioStateIs("fast")
+                .willReturn(aResponse().withStatus(200).withBody("ok"))
+        );
+
+        var factory = new NetHttpTransport().createRequestFactory(request ->
+        {
+            ReadRetry.apply(request);
+            request.setReadTimeout(500);
+        });
+        var response = factory.buildGetRequest(url()).execute();
+
+        assertThat(response.parseAsString(), is("ok"));
+        wireMock.verify(2, getRequestedFor(urlPathEqualTo("/resource")));
+    }
+
+    @Test
+    void keepsTheHandlerInstalledBeforeSoTheTokenCanBeRefreshed() throws Exception {
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("auth").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(401)).willSetStateTo("refreshed")
+        );
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("auth").whenScenarioStateIs("refreshed")
+                .willReturn(aResponse().withStatus(200).withBody("ok"))
+        );
+
+        var refreshes = new AtomicInteger();
+        var factory = new NetHttpTransport().createRequestFactory(request ->
+        {
+            request.setUnsuccessfulResponseHandler((failed, response, supportsRetry) -> response.getStatusCode() == 401 && refreshes.incrementAndGet() > 0);
+            ReadRetry.apply(request);
+        });
+        var response = factory.buildGetRequest(url()).execute();
+
+        assertThat(response.parseAsString(), is("ok"));
+        assertThat(refreshes.get(), is(1));
     }
 }

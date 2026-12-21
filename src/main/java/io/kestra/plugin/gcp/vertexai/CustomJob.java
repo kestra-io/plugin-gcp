@@ -132,7 +132,7 @@ public class CustomJob extends AbstractTask implements RunnableTask<CustomJob.Ou
         String jobName = runContext.render(this.displayName).as(String.class).orElseThrow();
 
         if (rProjectId == null || rProjectId.isBlank()) {
-            throw new IllegalArgumentException("Property 'projectId' is required or must be configured in credentials");
+            throw new IllegalArgumentException("Property 'projectId' is required");
         }
 
         try (var scope = GcpClientProxy.scope(conn)) {
