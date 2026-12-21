@@ -42,8 +42,8 @@ tasks.withType(JavaCompile) {
 // enforcedPlatform can't be overridden by constraints, so force at the plugin level.
 configurations.all {
     resolutionStrategy {
-        force 'com.google.protobuf:protobuf-java:4.36.2'
-        force 'com.google.protobuf:protobuf-java-util:4.36.2'
+        force 'com.google.protobuf:protobuf-java:4.37.0'
+        force 'com.google.protobuf:protobuf-java-util:4.37.0'
         // SEC-0369: platform BOM pins guava 33.4.8-jre, remove once it ships >= 33.7.2.
         force 'com.google.guava:guava:33.8.0-jre'
     }
@@ -85,8 +85,8 @@ dependencies {
     api 'com.google.cloud:google-cloud-storage'
     api 'com.google.cloud:google-cloud-bigquery'
     api 'com.google.cloud:google-cloud-bigquerystorage'
-    api 'com.google.cloud:google-cloud-bigtable:2.90.0'
-    api 'com.google.cloud:google-cloud-spanner:6.129.0'
+    api 'com.google.cloud:google-cloud-bigtable:2.91.0'
+    api 'com.google.cloud:google-cloud-spanner:6.130.0'
     api 'com.google.cloud:google-cloud-bigquerydatatransfer'
     api 'com.google.apis:google-api-services-dataflow:v1b3-rev20240430-2.0.0'
     api 'com.google.cloud:google-cloud-container'
@@ -144,7 +144,7 @@ dependencies {
     testImplementation "org.junit.jupiter:junit-jupiter-params"
     testImplementation "org.hamcrest:hamcrest"
     testImplementation "org.hamcrest:hamcrest-library"
-    testImplementation "io.floci:testcontainers-floci-gcp:2.17.0"
+    testImplementation "io.floci:testcontainers-floci-gcp:2.18.0"
 
     testImplementation group: 'com.devskiller.friendly-id', name: 'friendly-id'
     testImplementation 'org.mockito:mockito-junit-jupiter'
