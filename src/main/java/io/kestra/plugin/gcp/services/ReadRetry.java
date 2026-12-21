@@ -37,8 +37,7 @@ public final class ReadRetry {
         return new ExponentialBackOff.Builder().setInitialIntervalMillis(200).setMaxElapsedTimeMillis(MAX_ELAPSED_MILLIS).build();
     }
 
-    // Runs the handlers installed before first (token refresh on a 401), then the GET retry.
-    // The credentials adapter re-installs itself when it refreshes, so this handler puts itself back.
+    // Earlier handlers (token refresh) run first; the adapter re-installs itself on refresh, so we put this back.
     private static final class Handler implements HttpUnsuccessfulResponseHandler, HttpIOExceptionHandler {
         private final HttpUnsuccessfulResponseHandler existingResponse;
         private final HttpIOExceptionHandler existingIo;

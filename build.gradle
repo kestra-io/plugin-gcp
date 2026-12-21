@@ -233,10 +233,6 @@ shadowJar {
     // provider and breaking every grpc-based client (GKE ClusterMetadata, etc.) at runtime.
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
-
-    // Keep linux-x86_64 and linux-aarch_64 only; other platforms fall back to the JDK TLS provider.
-    exclude 'META-INF/native/*osx*', 'META-INF/native/*windows*', 'META-INF/native/*.dll',
-            'META-INF/native/*.dylib', 'META-INF/native/*.jnilib'
 }
 
 // Regression guard for the pick_first bug (see PR fixing duplicatesStrategy above): loads the
