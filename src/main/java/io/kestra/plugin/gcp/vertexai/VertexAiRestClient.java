@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -15,10 +16,14 @@ import com.google.auth.http.HttpCredentialsAdapter;
 
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.services.ReadRetry;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
 // Plain REST client for the Vertex AI regional endpoint, used instead of the ~35 MB aiplatform gRPC SDK.
 final class VertexAiRestClient {
+    // The region is a flow property placed in the host name, so it must not be able to redirect the OAuth token.
+    static final Pattern REGION_PATTERN = Pattern.compile("^[a-z]+(-[a-z]+)*[0-9]+$");
+
     private static final ObjectMapper MAPPER = JacksonMapper.ofJson();
     private static final Duration OPERATION_POLL_INTERVAL = Duration.ofSeconds(2);
     private static final Duration OPERATION_TIMEOUT = Duration.ofMinutes(5);
@@ -32,10 +37,15 @@ final class VertexAiRestClient {
     }
 
     static VertexAiRestClient of(GcpConnection conn, String region) throws IOException, GeneralSecurityException {
+        if (region == null || !REGION_PATTERN.matcher(region).matches()) {
+            throw new IllegalArgumentException("Property 'region' must be a valid GCP region (e.g., 'us-central1', 'europe-west1'), got: '" + region + "'");
+        }
+
         var credentialsAdapter = new HttpCredentialsAdapter(conn.credentials());
         var factory = GcpClientProxy.httpTransport(conn).createRequestFactory(request ->
         {
             credentialsAdapter.initialize(request);
+            ReadRetry.apply(request);
             request.setConnectTimeout(30_000);
             request.setReadTimeout(300_000);
         });

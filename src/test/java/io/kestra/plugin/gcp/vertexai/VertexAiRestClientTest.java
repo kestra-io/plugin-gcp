@@ -69,4 +69,12 @@ class VertexAiRestClientTest extends VertexAiWireMock {
         assertThat(VertexAiRestClient.modelResource("p", "r", "publishers/google/models/x"), is("projects/p/locations/r/publishers/google/models/x"));
         assertThat(VertexAiRestClient.modelResource("p", "r", "projects/o/locations/r/endpoints/1"), is("projects/o/locations/r/endpoints/1"));
     }
+
+    @Test
+    void shouldRejectARegionThatCouldRedirectTheToken() {
+        for (var region : new String[]{"attacker.example/x?", "attacker.example#", "us-central1.evil.com", "us-central1/../x", "", "US-CENTRAL1"}) {
+            var exception = assertThrows(IllegalArgumentException.class, () -> VertexAiRestClient.of(null, region));
+            assertThat(exception.getMessage(), containsString("must be a valid GCP region"));
+        }
+    }
 }

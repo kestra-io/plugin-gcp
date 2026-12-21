@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import com.google.auth.oauth2.ServiceAccountCredentials;
 
@@ -103,7 +102,6 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
 
     private static final String DEFAULT_MODEL = "text-embedding-005";
     private static final int MAX_BATCH_SIZE = 250;
-    private static final Pattern REGION_PATTERN = Pattern.compile("^[a-z]+(-[a-z]+)*[0-9]+$");
 
     @Schema(
         title = "Region",
@@ -178,7 +176,7 @@ public class Embeddings extends AbstractTask implements RunnableTask<Embeddings.
         var rRegion = runContext.render(this.region).as(String.class)
             .orElseThrow(() -> new IllegalArgumentException("Property 'region' is required"));
 
-        if (!REGION_PATTERN.matcher(rRegion).matches()) {
+        if (!VertexAiRestClient.REGION_PATTERN.matcher(rRegion).matches()) {
             throw new IllegalArgumentException("Property 'region' must be a valid GCP region (e.g., 'us-central1', 'europe-west1'), got: '" + rRegion + "'");
         }
 

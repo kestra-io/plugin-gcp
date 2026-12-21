@@ -25,6 +25,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.gcp.GcpClientProxy;
+import io.kestra.plugin.gcp.services.ReadRetry;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
@@ -89,6 +90,7 @@ public abstract class AbstractComputeTask extends AbstractTask {
         return new Compute.Builder(transport, GsonFactory.getDefaultInstance(), request ->
         {
             credentialsAdapter.initialize(request);
+            ReadRetry.apply(request);
             request.setConnectTimeout(30000);
             request.setReadTimeout(60000);
         })
