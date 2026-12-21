@@ -1,5 +1,6 @@
 package io.kestra.plugin.gcp.services;
 
+import java.util.Date;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +13,9 @@ import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import com.google.api.client.http.GenericUrl;
 import com.google.api.client.http.HttpResponseException;
 import com.google.api.client.http.javanet.NetHttpTransport;
+import com.google.auth.http.HttpCredentialsAdapter;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
@@ -122,5 +126,42 @@ class ReadRetryTest {
 
         assertThat(response.parseAsString(), is("ok"));
         assertThat(refreshes.get(), is(1));
+    }
+
+    @Test
+    void stillRetriesAfterTheCredentialsAdapterRefreshedTheToken() throws Exception {
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("chain").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(aResponse().withStatus(401)).willSetStateTo("unavailable")
+        );
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("chain").whenScenarioStateIs("unavailable")
+                .willReturn(aResponse().withStatus(503)).willSetStateTo("healthy")
+        );
+        wireMock.stubFor(
+            get(urlPathEqualTo("/resource")).inScenario("chain").whenScenarioStateIs("healthy")
+                .willReturn(aResponse().withStatus(200).withBody("ok"))
+        );
+
+        var refreshes = new AtomicInteger();
+        var credentials = new GoogleCredentials(new AccessToken("stale", new Date(System.currentTimeMillis() + 3_600_000))) {
+            @Override
+            public AccessToken refreshAccessToken() {
+                refreshes.incrementAndGet();
+                return new AccessToken("fresh", new Date(System.currentTimeMillis() + 3_600_000));
+            }
+        };
+        var adapter = new HttpCredentialsAdapter(credentials);
+
+        var factory = new NetHttpTransport().createRequestFactory(request ->
+        {
+            adapter.initialize(request);
+            ReadRetry.apply(request);
+        });
+        var response = factory.buildGetRequest(url()).execute();
+
+        assertThat(response.parseAsString(), is("ok"));
+        assertThat(refreshes.get(), is(1));
+        wireMock.verify(3, getRequestedFor(urlPathEqualTo("/resource")));
     }
 }

@@ -1,12 +1,17 @@
 package io.kestra.plugin.gcp.services;
 
+import java.io.IOException;
+
 import com.google.api.client.http.HttpBackOffIOExceptionHandler;
 import com.google.api.client.http.HttpBackOffUnsuccessfulResponseHandler;
+import com.google.api.client.http.HttpIOExceptionHandler;
 import com.google.api.client.http.HttpMethods;
 import com.google.api.client.http.HttpRequest;
+import com.google.api.client.http.HttpResponse;
+import com.google.api.client.http.HttpUnsuccessfulResponseHandler;
 import com.google.api.client.util.ExponentialBackOff;
 
-// Retries 5xx and IO errors with a bounded backoff on GET only (non-GET failures still reach the handlers installed before, such as the token refresh): create, start and stop calls must never be replayed blindly.
+// Retries GET on 5xx, IO errors and read timeouts; other methods are never replayed.
 public final class ReadRetry {
     private static final int MAX_RETRIES = 5;
     // Only a safety net: a read timeout alone can take minutes, so the retry count is the real bound.
@@ -15,32 +20,68 @@ public final class ReadRetry {
     private ReadRetry() {
     }
 
-    // The request method is only set after the initializer runs, so it is checked when a failure is handled.
     public static void apply(HttpRequest request) {
-        var responseHandler = new HttpBackOffUnsuccessfulResponseHandler(backOff())
-            .setBackOffRequired(HttpBackOffUnsuccessfulResponseHandler.BackOffRequired.ON_SERVER_ERROR);
-        var ioHandler = new HttpBackOffIOExceptionHandler(backOff());
-
-        // HttpCredentialsAdapter installs its own handlers to refresh the token on a 401, they must run first.
-        var existingResponseHandler = request.getUnsuccessfulResponseHandler();
-        var existingIoHandler = request.getIOExceptionHandler();
+        var handler = new Handler(
+            request.getUnsuccessfulResponseHandler(),
+            request.getIOExceptionHandler(),
+            new HttpBackOffUnsuccessfulResponseHandler(backOff())
+                .setBackOffRequired(HttpBackOffUnsuccessfulResponseHandler.BackOffRequired.ON_SERVER_ERROR),
+            new HttpBackOffIOExceptionHandler(backOff())
+        );
 
         request.setNumberOfRetries(MAX_RETRIES);
-        request.setUnsuccessfulResponseHandler(
-            (failed, response, supportsRetry) -> (existingResponseHandler != null && existingResponseHandler.handleResponse(failed, response, supportsRetry))
-                || (isRead(failed) && responseHandler.handleResponse(failed, response, supportsRetry))
-        );
-        request.setIOExceptionHandler(
-            (failed, supportsRetry) -> (existingIoHandler != null && existingIoHandler.handleIOException(failed, supportsRetry))
-                || (isRead(failed) && ioHandler.handleIOException(failed, supportsRetry))
-        );
-    }
-
-    private static boolean isRead(HttpRequest request) {
-        return HttpMethods.GET.equals(request.getRequestMethod());
+        handler.install(request);
     }
 
     private static ExponentialBackOff backOff() {
         return new ExponentialBackOff.Builder().setInitialIntervalMillis(200).setMaxElapsedTimeMillis(MAX_ELAPSED_MILLIS).build();
+    }
+
+    // Runs the handlers installed before first (token refresh on a 401), then the GET retry.
+    // The credentials adapter re-installs itself when it refreshes, so this handler puts itself back.
+    private static final class Handler implements HttpUnsuccessfulResponseHandler, HttpIOExceptionHandler {
+        private final HttpUnsuccessfulResponseHandler existingResponse;
+        private final HttpIOExceptionHandler existingIo;
+        private final HttpBackOffUnsuccessfulResponseHandler retryResponse;
+        private final HttpBackOffIOExceptionHandler retryIo;
+
+        private Handler(
+            HttpUnsuccessfulResponseHandler existingResponse,
+            HttpIOExceptionHandler existingIo,
+            HttpBackOffUnsuccessfulResponseHandler retryResponse,
+            HttpBackOffIOExceptionHandler retryIo
+        ) {
+            this.existingResponse = existingResponse;
+            this.existingIo = existingIo;
+            this.retryResponse = retryResponse;
+            this.retryIo = retryIo;
+        }
+
+        private void install(HttpRequest request) {
+            request.setUnsuccessfulResponseHandler(this);
+            request.setIOExceptionHandler(this);
+        }
+
+        @Override
+        public boolean handleResponse(HttpRequest request, HttpResponse response, boolean supportsRetry) throws IOException {
+            if (existingResponse != null && existingResponse.handleResponse(request, response, supportsRetry)) {
+                install(request);
+                return true;
+            }
+            return isRead(request) && retryResponse.handleResponse(request, response, supportsRetry);
+        }
+
+        @Override
+        public boolean handleIOException(HttpRequest request, boolean supportsRetry) throws IOException {
+            if (existingIo != null && existingIo.handleIOException(request, supportsRetry)) {
+                install(request);
+                return true;
+            }
+            return isRead(request) && retryIo.handleIOException(request, supportsRetry);
+        }
+
+        private static boolean isRead(HttpRequest request) {
+            return HttpMethods.GET.equals(request.getRequestMethod());
+        }
     }
 }
