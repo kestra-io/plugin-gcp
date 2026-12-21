@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -48,7 +49,9 @@ public abstract class AbstractComputeTask extends AbstractTask {
 
     protected static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(10);
 
-    private static final Duration POLL_INTERVAL = Duration.ofSeconds(2);
+    // Same curve as the gax LRO poller: 500ms, x1.5, capped at 20s.
+    private static final long POLL_START_MILLIS = 500;
+    private static final long POLL_MAX_MILLIS = 20_000;
 
     @NotNull
     @Schema(
@@ -83,6 +86,17 @@ public abstract class AbstractComputeTask extends AbstractTask {
     @Builder.Default
     private final AtomicBoolean isKilled = new AtomicBoolean(false);
 
+    // Deadline of the operation being awaited, so each call can be capped to the time left. MAX_VALUE means none.
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @Builder.Default
+    private final AtomicLong deadlineNanos = new AtomicLong(Long.MAX_VALUE);
+
+    private long remainingMillis() {
+        var deadline = deadlineNanos.get();
+        return deadline == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(1, Duration.ofNanos(deadline - System.nanoTime()).toMillis());
+    }
+
     protected Compute computeClient(GcpConnection conn) throws IOException, GeneralSecurityException {
         var transport = GcpClientProxy.httpTransport(conn);
         var credentialsAdapter = new HttpCredentialsAdapter(conn.credentials());
@@ -90,9 +104,10 @@ public abstract class AbstractComputeTask extends AbstractTask {
         return new Compute.Builder(transport, GsonFactory.getDefaultInstance(), request ->
         {
             credentialsAdapter.initialize(request);
-            ReadRetry.apply(request);
-            request.setConnectTimeout(30000);
-            request.setReadTimeout(60000);
+            var left = remainingMillis();
+            ReadRetry.apply(request, left);
+            request.setConnectTimeout((int) Math.min(30000, left));
+            request.setReadTimeout((int) Math.min(60000, left));
         })
             .setApplicationName("Kestra")
             .build();
@@ -133,12 +148,19 @@ public abstract class AbstractComputeTask extends AbstractTask {
         throws IOException, InterruptedException, TimeoutException {
         var deadline = System.nanoTime() + timeout.toNanos();
         var current = operation;
-        while (!"DONE".equals(current.getStatus())) {
-            if (System.nanoTime() - deadline >= 0) {
-                throw new TimeoutException("Timed out after " + timeout + " waiting to " + action + " instance '" + instanceName + "'.");
+        var interval = POLL_START_MILLIS;
+        deadlineNanos.set(deadline);
+        try {
+            while (!"DONE".equals(current.getStatus())) {
+                if (System.nanoTime() - deadline >= 0) {
+                    throw new TimeoutException("Timed out after " + timeout + " waiting to " + action + " instance '" + instanceName + "'.");
+                }
+                Thread.sleep(Math.min(interval, remainingMillis()));
+                interval = Math.min(POLL_MAX_MILLIS, interval * 3 / 2);
+                current = execute(compute.zoneOperations().get(projectId, zone, current.getName()), action, instanceName);
             }
-            Thread.sleep(POLL_INTERVAL.toMillis());
-            current = execute(compute.zoneOperations().get(projectId, zone, current.getName()), action, instanceName);
+        } finally {
+            deadlineNanos.set(Long.MAX_VALUE);
         }
 
         checkOperationError(current);

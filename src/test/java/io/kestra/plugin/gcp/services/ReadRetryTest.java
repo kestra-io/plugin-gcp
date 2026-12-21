@@ -106,6 +106,20 @@ class ReadRetryTest {
     }
 
     @Test
+    void stopsRetryingOnceTheElapsedCapIsSpent() {
+        wireMock.stubFor(get(urlPathEqualTo("/resource")).willReturn(aResponse().withStatus(200).withFixedDelay(1500)));
+
+        var factory = new NetHttpTransport().createRequestFactory(request ->
+        {
+            ReadRetry.apply(request, 1000);
+            request.setReadTimeout(500);
+        });
+
+        assertThrows(java.net.SocketTimeoutException.class, () -> factory.buildGetRequest(url()).execute());
+        wireMock.verify(2, getRequestedFor(urlPathEqualTo("/resource")));
+    }
+
+    @Test
     void keepsTheHandlerInstalledBeforeSoTheTokenCanBeRefreshed() throws Exception {
         wireMock.stubFor(
             get(urlPathEqualTo("/resource")).inScenario("auth").whenScenarioStateIs(Scenario.STARTED)

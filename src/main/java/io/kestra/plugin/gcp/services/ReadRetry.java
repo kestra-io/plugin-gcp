@@ -21,20 +21,25 @@ public final class ReadRetry {
     }
 
     public static void apply(HttpRequest request) {
+        apply(request, MAX_ELAPSED_MILLIS);
+    }
+
+    // maxElapsedMillis also counts the time spent in failed attempts, so a slow call cannot be replayed past it.
+    public static void apply(HttpRequest request, long maxElapsedMillis) {
         var handler = new Handler(
             request.getUnsuccessfulResponseHandler(),
             request.getIOExceptionHandler(),
-            new HttpBackOffUnsuccessfulResponseHandler(backOff())
+            new HttpBackOffUnsuccessfulResponseHandler(backOff(maxElapsedMillis))
                 .setBackOffRequired(HttpBackOffUnsuccessfulResponseHandler.BackOffRequired.ON_SERVER_ERROR),
-            new HttpBackOffIOExceptionHandler(backOff())
+            new HttpBackOffIOExceptionHandler(backOff(maxElapsedMillis))
         );
 
         request.setNumberOfRetries(MAX_RETRIES);
         handler.install(request);
     }
 
-    private static ExponentialBackOff backOff() {
-        return new ExponentialBackOff.Builder().setInitialIntervalMillis(200).setMaxElapsedTimeMillis(MAX_ELAPSED_MILLIS).build();
+    private static ExponentialBackOff backOff(long maxElapsedMillis) {
+        return new ExponentialBackOff.Builder().setInitialIntervalMillis(200).setMaxElapsedTimeMillis((int) Math.max(1, Math.min(maxElapsedMillis, MAX_ELAPSED_MILLIS))).build();
     }
 
     // Earlier handlers (token refresh) run first; the adapter re-installs itself on refresh, so we put this back.
