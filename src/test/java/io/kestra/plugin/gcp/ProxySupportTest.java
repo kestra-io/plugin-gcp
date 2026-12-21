@@ -194,7 +194,7 @@ class ProxySupportTest {
                     .serviceAccount(sa).proxy(proxy).build()
             ),
             scenario(
-                "vertexai Embeddings (REST)",
+                "vertexai Embeddings (gRPC)",
                 "europe-west1-aiplatform.googleapis.com:443",
                 (sa, proxy) -> Embeddings.builder()
                     .id("proxy-" + IdUtils.create()).type(Embeddings.class.getName())
@@ -204,7 +204,7 @@ class ProxySupportTest {
                     .serviceAccount(sa).proxy(proxy).build()
             ),
             scenario(
-                "vertexai TextCompletion (REST)",
+                "vertexai SDK (gRPC)",
                 "europe-west1-aiplatform.googleapis.com:443",
                 (sa, proxy) -> TextCompletion.builder()
                     .id("proxy-" + IdUtils.create()).type(TextCompletion.class.getName())

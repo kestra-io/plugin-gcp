@@ -1,11 +1,12 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+
+import com.google.cloud.aiplatform.v1.EnvVar;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -14,6 +15,9 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
+
+import static io.kestra.core.utils.Rethrow.throwFunction;
+import io.kestra.core.models.annotations.PluginProperty;
 
 @Getter
 @Builder
@@ -43,24 +47,37 @@ public class PythonPackageSpec {
     @PluginProperty(group = "main")
     private Property<Map<String, String>> envs;
 
-    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
-        var json = new LinkedHashMap<String, Object>();
+    public com.google.cloud.aiplatform.v1.PythonPackageSpec to(RunContext runContext) throws IllegalVariableEvaluationException {
+        com.google.cloud.aiplatform.v1.PythonPackageSpec.Builder builder = com.google.cloud.aiplatform.v1.PythonPackageSpec.newBuilder();
 
         var renderedPackage = runContext.render(this.packageUris).asList(String.class);
         if (!renderedPackage.isEmpty()) {
-            json.put("packageUris", renderedPackage);
+            builder.addAllPackageUris(renderedPackage);
         }
 
         var renderedArgs = runContext.render(this.args).asList(String.class);
         if (!renderedArgs.isEmpty()) {
-            json.put("args", renderedArgs);
+            builder.addAllArgs(renderedArgs);
         }
 
         var renderedEnvs = runContext.render(this.envs).asMap(String.class, String.class);
         if (!renderedEnvs.isEmpty()) {
-            json.put("env", ContainerSpec.envVars(renderedEnvs));
+            builder.addAllEnv(
+                renderedEnvs
+                    .entrySet()
+                    .stream()
+                    .map(
+                        throwFunction(
+                            e -> EnvVar.newBuilder()
+                                .setName(e.getKey())
+                                .setValue(e.getValue())
+                                .build()
+                        )
+                    )
+                    .collect(Collectors.toList())
+            );
         }
 
-        return json;
+        return builder.build();
     }
 }

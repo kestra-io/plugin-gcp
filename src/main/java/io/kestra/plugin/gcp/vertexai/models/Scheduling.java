@@ -1,11 +1,8 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -14,6 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
+import io.kestra.core.models.annotations.PluginProperty;
 
 @Getter
 @Builder
@@ -34,24 +32,22 @@ public class Scheduling {
     @PluginProperty(group = "main")
     private Property<Boolean> restartJobOnWorkerRestart;
 
-    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
-        var json = new LinkedHashMap<String, Object>();
+    public com.google.cloud.aiplatform.v1.Scheduling to(RunContext runContext) throws IllegalVariableEvaluationException {
+        com.google.cloud.aiplatform.v1.Scheduling.Builder builder = com.google.cloud.aiplatform.v1.Scheduling.newBuilder();
 
         if (this.getTimeOut() != null) {
             var timeOutRendered = runContext.render(this.getTimeOut()).as(Duration.class).orElseThrow();
-            json.put("timeout", protoDuration(timeOutRendered));
+            builder.setTimeout(
+                com.google.protobuf.Duration.newBuilder()
+                    .setSeconds(timeOutRendered.getSeconds())
+                    .setNanos(timeOutRendered.getNano()).build()
+            );
         }
 
         if (this.getRestartJobOnWorkerRestart() != null) {
-            json.put("restartJobOnWorkerRestart", runContext.render(this.getRestartJobOnWorkerRestart()).as(Boolean.class).orElseThrow());
+            builder.setRestartJobOnWorkerRestart(runContext.render(this.getRestartJobOnWorkerRestart()).as(Boolean.class).orElseThrow());
         }
 
-        return json;
-    }
-
-    // JSON mapping of google.protobuf.Duration: decimal seconds with an `s` suffix.
-    static String protoDuration(Duration duration) {
-        var nanos = duration.getNano();
-        return duration.getSeconds() + (nanos == 0 ? "" : "." + String.format("%09d", nanos).replaceAll("0+$", "")) + "s";
+        return builder.build();
     }
 }

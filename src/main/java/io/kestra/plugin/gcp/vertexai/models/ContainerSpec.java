@@ -1,11 +1,11 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.google.cloud.aiplatform.v1.EnvVar;
+
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 
@@ -14,6 +14,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
+import io.kestra.core.models.annotations.PluginProperty;
 
 @Getter
 @Builder
@@ -47,33 +48,27 @@ public class ContainerSpec {
     @PluginProperty(group = "execution")
     private Property<Map<String, String>> env;
 
-    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
-        var json = new LinkedHashMap<String, Object>();
-        json.put("imageUri", runContext.render(this.getImageUri()).as(String.class).orElseThrow());
-
-        var rCommands = runContext.render(this.getCommands()).asList(String.class);
-        if (!rCommands.isEmpty()) {
-            json.put("command", rCommands);
-        }
-
-        var rArgs = runContext.render(this.getArgs()).asList(String.class);
-        if (!rArgs.isEmpty()) {
-            json.put("args", rArgs);
-        }
+    public com.google.cloud.aiplatform.v1.ContainerSpec to(RunContext runContext) throws IllegalVariableEvaluationException {
+        var builder = com.google.cloud.aiplatform.v1.ContainerSpec.newBuilder()
+            .setImageUri(runContext.render(this.getImageUri()).as(String.class).orElseThrow())
+            .addAllCommand(runContext.render(this.getCommands()).asList(String.class))
+            .addAllArgs(runContext.render(this.getArgs()).asList(String.class));
 
         if (this.getEnv() != null) {
-            var rEnv = envVars(runContext.render(this.getEnv()).asMap(String.class, String.class));
-            if (!rEnv.isEmpty()) {
-                json.put("env", rEnv);
-            }
+            builder.addAllEnv(
+                runContext.render(this.getEnv()).asMap(String.class, String.class)
+                    .entrySet()
+                    .stream()
+                    .map(
+                        e -> EnvVar.newBuilder()
+                            .setName(e.getKey())
+                            .setValue(e.getValue())
+                            .build()
+                    )
+                    .toList()
+            );
         }
 
-        return json;
-    }
-
-    static List<Map<String, String>> envVars(Map<String, String> env) {
-        return env.entrySet().stream()
-            .map(e -> Map.of("name", e.getKey(), "value", e.getValue()))
-            .toList();
+        return builder.build();
     }
 }

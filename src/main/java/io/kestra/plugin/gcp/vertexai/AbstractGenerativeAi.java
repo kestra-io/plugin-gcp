@@ -1,16 +1,19 @@
 package io.kestra.plugin.gcp.vertexai;
 
 import java.io.IOException;
-import java.security.GeneralSecurityException;
-import java.util.LinkedHashMap;
+import java.io.UncheckedIOException;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.stream.Collectors;
+
+import com.google.cloud.vertexai.VertexAI;
+import com.google.cloud.vertexai.api.*;
+import com.google.cloud.vertexai.generativeai.GenerativeModel;
 
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.executions.metrics.Counter;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
+import io.kestra.plugin.gcp.GcpClientProxy;
 import io.kestra.plugin.gcp.shared.AbstractTask;
 import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
@@ -32,7 +35,7 @@ import lombok.experimental.SuperBuilder;
 @Getter
 @NoArgsConstructor
 abstract class AbstractGenerativeAi extends AbstractTask {
-    static final Set<String> BLOCKING_FINISH_REASONS = Set.of("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MODEL_ARMOR");
+    private static final String URI_PATTERN = "https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models/%s:predict";
 
     @Schema(
         title = "Region",
@@ -58,63 +61,53 @@ abstract class AbstractGenerativeAi extends AbstractTask {
     @Builder.Default
     private Property<String> modelId = Property.ofValue("gemini-pro");
 
-    // Test seam, same pattern as the compute tasks.
-    protected VertexAiRestClient restClient(GcpConnection conn, String region) throws IOException, GeneralSecurityException {
-        return VertexAiRestClient.of(conn, region);
-    }
+    // The SDK builds its own channel; with a proxy it must be handed a prediction client that uses the proxied one.
+    protected VertexAI buildVertexAI(GcpConnection conn, String projectId, String region) throws IOException {
+        var builder = new VertexAI.Builder().setProjectId(projectId).setLocation(region).setCredentials(conn.credentials());
 
-    protected GenerateContentApi.Response generateContent(
-        VertexAiRestClient client,
-        String projectId,
-        String region,
-        String modelId,
-        List<Map<String, Object>> contents) throws IOException {
-        var body = new LinkedHashMap<String, Object>();
-        body.put("contents", contents);
-
-        var generationConfig = this.generationConfig();
-        if (!generationConfig.isEmpty()) {
-            body.put("generationConfig", generationConfig);
+        if (GcpClientProxy.hasProxy(conn)) {
+            var settings = GcpClientProxy.applyGrpc(PredictionServiceSettings.newBuilder(), conn)
+                .setEndpoint(region + "-aiplatform.googleapis.com:443")
+                .setCredentialsProvider(GcpClientProxy.credentials(conn))
+                .build();
+            builder.setPredictionClientSupplier(() ->
+            {
+                try {
+                    return PredictionServiceClient.create(settings);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
         }
 
-        var path = VertexAiRestClient.modelResource(projectId, region, modelId) + ":generateContent";
-        return GenerateContentApi.parse(client.post(path, body));
+        return builder.build();
     }
 
-    private Map<String, Object> generationConfig() {
-        var config = new LinkedHashMap<String, Object>();
-        var rParameters = this.getParameters();
-        if (rParameters != null) {
-            if (rParameters.getTemperature() != null) {
-                config.put("temperature", rParameters.getTemperature());
-            }
-            if (rParameters.getMaxOutputTokens() != null) {
-                config.put("maxOutputTokens", rParameters.getMaxOutputTokens());
-            }
-            if (rParameters.getTopK() != null) {
-                config.put("topK", rParameters.getTopK());
-            }
-            if (rParameters.getTopP() != null) {
-                config.put("topP", rParameters.getTopP());
-            }
+    protected GenerativeModel buildModel(String modelName, VertexAI vertexAI) {
+        GenerativeModel model = new GenerativeModel(modelName, vertexAI);
+        if (this.getParameters() != null) {
+            var config = GenerationConfig.newBuilder();
+            config.setTemperature(this.getParameters().getTemperature());
+            config.setMaxOutputTokens(this.getParameters().getMaxOutputTokens());
+            config.setTopK(this.getParameters().getTopK());
+            config.setTopP(this.getParameters().getTopP());
+            model.withGenerationConfig(config.build());
         }
-        return config;
+        return model;
     }
 
-    protected void sendMetrics(RunContext runContext, GenerateContentApi.UsageMetadata metadata) {
-        var usage = metadata == null ? new GenerateContentApi.UsageMetadata(0, 0, 0) : metadata;
-        runContext.metric(Counter.of("candidate.token.count", usage.candidates()));
-        runContext.metric(Counter.of("prompt.token.count", usage.prompt()));
-        runContext.metric(Counter.of("total.token.count", usage.total()));
-        runContext.metric(Counter.of("serialized.size", usage.serializedSize()));
+    protected void sendMetrics(RunContext runContext, GenerateContentResponse.UsageMetadata metadata) {
+        runContext.metric(Counter.of("candidate.token.count", metadata.getCandidatesTokenCount()));
+        runContext.metric(Counter.of("prompt.token.count", metadata.getPromptTokenCount()));
+        runContext.metric(Counter.of("total.token.count", metadata.getTotalTokenCount()));
+        runContext.metric(Counter.of("serialized.size", metadata.getSerializedSize()));
     }
 
-    protected void sendMetrics(RunContext runContext, List<GenerateContentApi.UsageMetadata> metadatas) {
-        var usages = metadatas.stream().map(metadata -> metadata == null ? new GenerateContentApi.UsageMetadata(0, 0, 0) : metadata).toList();
-        runContext.metric(Counter.of("candidate.token.count", usages.stream().mapToInt(GenerateContentApi.UsageMetadata::candidates).sum()));
-        runContext.metric(Counter.of("prompt.token.count", usages.stream().mapToInt(GenerateContentApi.UsageMetadata::prompt).sum()));
-        runContext.metric(Counter.of("total.token.count", usages.stream().mapToInt(GenerateContentApi.UsageMetadata::total).sum()));
-        runContext.metric(Counter.of("serialized.size", usages.stream().mapToInt(GenerateContentApi.UsageMetadata::serializedSize).sum()));
+    protected void sendMetrics(RunContext runContext, List<GenerateContentResponse.UsageMetadata> metadatas) {
+        runContext.metric(Counter.of("candidate.token.count", metadatas.stream().mapToInt(metadata -> metadata.getCandidatesTokenCount()).sum()));
+        runContext.metric(Counter.of("prompt.token.count", metadatas.stream().mapToInt(metadata -> metadata.getPromptTokenCount()).sum()));
+        runContext.metric(Counter.of("total.token.count", metadatas.stream().mapToInt(metadata -> metadata.getTotalTokenCount()).sum()));
+        runContext.metric(Counter.of("serialized.size", metadatas.stream().mapToInt(metadata -> metadata.getSerializedSize()).sum()));
     }
 
     @Builder
@@ -170,53 +163,70 @@ abstract class AbstractGenerativeAi extends AbstractTask {
 
     // common response objects
     public record Prediction(
-        @Schema(title = "Safety attributes and moderation details") SafetyAttributes safetyAttributes,
+        @Schema(title = "Safety attributes and moderation details")
+        SafetyAttributes safetyAttributes,
 
-        @Schema(title = "Citation metadata for the generated content") CitationMetadata citationMetadata,
+        @Schema(title = "Citation metadata for the generated content")
+        CitationMetadata citationMetadata,
 
         @Schema(
             title = "Generated text content; null when the candidate was blocked by safety or moderation filters (see safetyAttributes.blocked)"
-        ) String content) {
-        static Prediction of(GenerateContentApi.Candidate candidate) {
-            var content = candidate.parts().isEmpty() ? null : candidate.text();
+        )
+        String content
+    ) {
+        public static Prediction of(Candidate candidate) {
+            var parts = candidate.getContent().getPartsList();
+            var content = parts.isEmpty() ? null : parts.stream().map(Part::getText).collect(Collectors.joining());
 
             return new Prediction(
-                SafetyAttributes.of(candidate.safetyRatingsOrEmpty(), candidate.finishReasonOrDefault()),
-                CitationMetadata.of(candidate.citationMetadata()),
+                SafetyAttributes.of(candidate.getSafetyRatingsList(), candidate.getFinishReason()),
+                CitationMetadata.of(candidate.getCitationMetadata()),
                 content
             );
         }
     }
 
     public record CitationMetadata(
-        @Schema(title = "List of citation sources") List<Citation> citations) {
-        static CitationMetadata of(GenerateContentApi.CitationMetadata citationMetadata) {
-            var citations = citationMetadata == null || citationMetadata.citations() == null ? List.<GenerateContentApi.Citation> of() : citationMetadata.citations();
+        @Schema(title = "List of citation sources")
+        List<Citation> citations
+    ) {
+        public static CitationMetadata of(com.google.cloud.vertexai.api.CitationMetadata citationMetadata) {
             return new CitationMetadata(
-                citations.stream().map(citation -> new Citation(List.of(citation.title() == null ? "" : citation.title()))).toList()
+                citationMetadata.getCitationsList().stream().map(citation -> new Citation(List.of(citation.getTitle()))).toList()
             );
         }
     }
 
     public record Citation(
-        @Schema(title = "Citation source titles") List<String> citations) {
+        @Schema(title = "Citation source titles")
+        List<String> citations
+    ) {
     }
 
     public record SafetyAttributes(
-        @Schema(title = "Severity scores for each safety category") List<Float> scores,
+        @Schema(title = "Severity scores for each safety category")
+        List<Float> scores,
 
-        @Schema(title = "Safety categories evaluated for the response") List<String> categories,
+        @Schema(title = "Safety categories evaluated for the response")
+        List<String> categories,
 
         @Schema(
             title = "Whether the response was blocked by safety filters or moderation reasons (SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, MODEL_ARMOR)"
-        ) Boolean blocked) {
-        static SafetyAttributes of(List<GenerateContentApi.SafetyRating> safetyRatings, String finishReason) {
-            var isBlockedByFinishReason = BLOCKING_FINISH_REASONS.contains(finishReason);
+        )
+        Boolean blocked
+    ) {
+        static SafetyAttributes of(List<SafetyRating> safetyRatingsList, Candidate.FinishReason finishReason) {
+            var isBlockedByFinishReason = finishReason == Candidate.FinishReason.SAFETY
+                || finishReason == Candidate.FinishReason.RECITATION
+                || finishReason == Candidate.FinishReason.BLOCKLIST
+                || finishReason == Candidate.FinishReason.PROHIBITED_CONTENT
+                || finishReason == Candidate.FinishReason.SPII
+                || finishReason == Candidate.FinishReason.MODEL_ARMOR;
 
             return new SafetyAttributes(
-                safetyRatings.stream().map(GenerateContentApi.SafetyRating::score).toList(),
-                safetyRatings.stream().map(safetyRating -> safetyRating.category() == null ? "HARM_CATEGORY_UNSPECIFIED" : safetyRating.category()).toList(),
-                isBlockedByFinishReason || safetyRatings.stream().anyMatch(GenerateContentApi.SafetyRating::isBlocked)
+                safetyRatingsList.stream().map(SafetyRating::getSeverityScore).toList(),
+                safetyRatingsList.stream().map(safetyRating -> safetyRating.getCategory().name()).toList(),
+                isBlockedByFinishReason || safetyRatingsList.stream().anyMatch(SafetyRating::getBlocked)
             );
         }
     }

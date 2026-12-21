@@ -2,6 +2,8 @@ package io.kestra.plugin.gcp.vertexai;
 
 import java.util.List;
 
+import com.google.cloud.vertexai.generativeai.ContentMaker;
+
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Metric;
 import io.kestra.core.models.annotations.Plugin;
@@ -88,23 +90,18 @@ public class TextCompletion extends AbstractGenerativeAi implements RunnableTask
         String region = runContext.render(this.getRegion()).as(String.class).orElseThrow();
         String modelId = runContext.render(this.getModelId()).as(String.class).orElseThrow();
 
-        var rPrompt = runContext.render(this.prompt).as(String.class).orElseThrow();
-
         var conn = this.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn)) {
-            var response = this.generateContent(
-                this.restClient(conn, region),
-                projectId,
-                region,
-                modelId,
-                List.of(GenerateContentApi.textContent(rPrompt))
-            );
+        try (var scope = GcpClientProxy.scope(conn); var vertexAI = this.buildVertexAI(conn, projectId, region)) {
+            var model = buildModel(modelId, vertexAI);
+            var content = ContentMaker.fromString(runContext.render(this.prompt).as(String.class).orElseThrow());
+
+            var response = model.generateContent(content);
             runContext.logger().debug(response.toString());
 
-            sendMetrics(runContext, response.usageMetadata());
+            sendMetrics(runContext, response.getUsageMetadata());
 
             return Output.builder()
-                .predictions(response.candidatesOrEmpty().stream().map(Prediction::of).toList())
+                .predictions(response.getCandidatesList().stream().map(candidate -> Prediction.of(candidate)).toList())
                 .build();
         }
     }

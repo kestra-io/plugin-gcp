@@ -1,8 +1,5 @@
 package io.kestra.plugin.gcp.vertexai.models;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
@@ -50,23 +47,23 @@ public class WorkerPoolSpec {
     @PluginProperty(dynamic = false, group = "advanced")
     private PythonPackageSpec pythonPackageSpec;
 
-    public Map<String, Object> to(RunContext runContext) throws IllegalVariableEvaluationException {
-        var json = new LinkedHashMap<String, Object>();
-        json.put("containerSpec", this.getContainerSpec().to(runContext));
-        json.put("machineSpec", this.machineSpec.to(runContext));
+    public com.google.cloud.aiplatform.v1.WorkerPoolSpec to(RunContext runContext) throws IllegalVariableEvaluationException {
+        com.google.cloud.aiplatform.v1.WorkerPoolSpec.Builder builder = com.google.cloud.aiplatform.v1.WorkerPoolSpec.newBuilder()
+            .setContainerSpec(this.getContainerSpec().to(runContext))
+            .setMachineSpec(this.machineSpec.to(runContext));
 
         if (this.getDiscSpec() != null) {
-            json.put("diskSpec", this.discSpec.to(runContext));
+            builder.setDiskSpec(this.discSpec.to(runContext));
         }
 
         if (this.getReplicaCount() != null) {
-            json.put("replicaCount", runContext.render(this.replicaCount).as(Integer.class).orElseThrow());
+            builder.setReplicaCount(runContext.render(this.replicaCount).as(Integer.class).orElseThrow());
         }
 
         if (this.getPythonPackageSpec() != null) {
-            json.put("pythonPackageSpec", this.getPythonPackageSpec().to(runContext));
+            builder.setPythonPackageSpec(this.getPythonPackageSpec().to(runContext));
         }
 
-        return json;
+        return builder.build();
     }
 }
