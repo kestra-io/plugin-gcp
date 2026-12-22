@@ -53,6 +53,9 @@ dependencies {
     // Platform
     annotationProcessor enforcedPlatform("io.kestra:platform:$kestraVersion")
     implementation enforcedPlatform("io.kestra:platform:$kestraVersion")
+    // Google libraries pull OpenTelemetry api/sdk above the version Kestra ships, while api-incubator
+    // stays behind and no longer links. Keep in sync with the Kestra platform.
+    implementation enforcedPlatform("io.opentelemetry:opentelemetry-bom:1.62.0")
 
     // lombok
     annotationProcessor "org.projectlombok:lombok"
