@@ -55,7 +55,7 @@ dependencies {
     implementation enforcedPlatform("io.kestra:platform:$kestraVersion")
     // Google libraries pull OpenTelemetry api/sdk above the version Kestra ships, while api-incubator
     // stays behind and no longer links. Keep in sync with the Kestra platform.
-    implementation enforcedPlatform("io.opentelemetry:opentelemetry-bom:1.62.0")
+    implementation enforcedPlatform("io.opentelemetry:opentelemetry-bom:1.69.0")
 
     // lombok
     annotationProcessor "org.projectlombok:lombok"
@@ -79,10 +79,10 @@ dependencies {
     compileOnly group: 'dev.failsafe', name: 'failsafe'
 
     // Shared kernel: GcpInterface / CredentialService / AbstractTask
-    api 'io.kestra.plugin:plugin-gcp-lib:1.3.0'
+    api 'io.kestra.plugin:plugin-gcp-lib:1.3.1'
 
     // Resource record and filter shared with the AWS and Azure resource Fetch tasks
-    api 'io.kestra.plugin:plugin-cloud-providers-lib:1.0.0'
+    api 'io.kestra.plugin:plugin-cloud-providers-lib:1.0.1'
 
     // Google libraries are managed by the the Kestra Platform so they are aligned on all plugins
     api 'com.google.cloud:google-cloud-storage'
@@ -118,7 +118,7 @@ dependencies {
     // Platform
     testAnnotationProcessor enforcedPlatform("io.kestra:platform:$kestraVersion")
     testImplementation enforcedPlatform("io.kestra:platform:$kestraVersion")
-    testImplementation 'org.wiremock:wiremock-jetty12:3.13.2'
+    testImplementation 'org.wiremock:wiremock-jetty12:3.13.3'
     testImplementation "ch.qos.logback:logback-classic"
 
     // lombok
