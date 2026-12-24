@@ -6,17 +6,13 @@ import java.util.Map;
 import com.google.protobuf.ByteString;
 import com.google.pubsub.v1.PubsubMessage;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.tasks.Output;
-import io.kestra.core.runners.RunContext;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.extern.jackson.Jacksonized;
-
-import static io.kestra.core.utils.Rethrow.throwBiConsumer;
 
 @Getter
 @Builder
@@ -42,13 +38,13 @@ public class Message implements Output {
     @PluginProperty(dynamic = true, group = "connection")
     private String orderingKey;
 
-    public PubsubMessage to(RunContext runContext, SerdeType serdeType) throws IllegalVariableEvaluationException, IOException {
+    // Values are not rendered here: Data already renders inline messages, records read from a file are kept as is
+    public PubsubMessage to(SerdeType serdeType) throws IOException {
         var builder = PubsubMessage.newBuilder();
         if (data != null) {
             byte[] serializedData;
             if (data instanceof String dataStr) {
-                var rendered = runContext.render(dataStr);
-                serializedData = rendered.getBytes();
+                serializedData = dataStr.getBytes();
             } else if (data instanceof byte[] dataBytes && serdeType == SerdeType.STRING) {
                 serializedData = dataBytes;
             } else {
@@ -57,13 +53,13 @@ public class Message implements Output {
             builder.setData(ByteString.copyFrom(serializedData));
         }
         if (attributes != null && !attributes.isEmpty()) {
-            attributes.forEach(throwBiConsumer((key, value) -> builder.putAttributes(runContext.render(key), runContext.render(value))));
+            builder.putAllAttributes(attributes);
         }
         if (messageId != null) {
-            builder.setMessageId(runContext.render(messageId));
+            builder.setMessageId(messageId);
         }
         if (orderingKey != null) {
-            builder.setOrderingKey(runContext.render(orderingKey));
+            builder.setOrderingKey(orderingKey);
         }
         return builder.build();
     }

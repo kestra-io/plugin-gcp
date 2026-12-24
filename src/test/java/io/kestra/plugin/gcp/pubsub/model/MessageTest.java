@@ -47,6 +47,6 @@ class MessageTest {
             .block();
 
         assertArrayEquals(expected, (byte[]) messages.getFirst().getData());
-        assertArrayEquals(expected, messages.getFirst().to(runContext, SerdeType.STRING).getData().toByteArray());
+        assertArrayEquals(expected, messages.getFirst().to(SerdeType.STRING).getData().toByteArray());
     }
 }
