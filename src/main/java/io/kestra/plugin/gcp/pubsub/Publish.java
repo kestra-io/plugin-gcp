@@ -112,7 +112,7 @@ public class Publish extends AbstractPubSub implements RunnableTask<Publish.Outp
                     .readAs(runContext, Message.class, map -> JacksonMapper.toMap(map, Message.class))
                     .map(throwFunction(message ->
                     {
-                        futures.add(publisher.publish(message.to(runContext, runContext.render(this.serdeType).as(SerdeType.class).orElseThrow())));
+                        futures.add(publisher.publish(message.to(runContext.render(this.serdeType).as(SerdeType.class).orElseThrow())));
                         if (futures.size() >= MAX_PENDING_MESSAGES) {
                             awaitPublished(futures);
                         }
