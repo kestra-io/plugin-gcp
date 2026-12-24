@@ -89,6 +89,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `io.kestra.plugin.gcp.gcs.DeleteList`
 - `io.kestra.plugin.gcp.gcs.Download`
 - `io.kestra.plugin.gcp.gcs.Downloads`
+- `io.kestra.plugin.gcp.gcs.GenerateSignedUrl`
 - `io.kestra.plugin.gcp.gcs.List`
 - `io.kestra.plugin.gcp.gcs.Trigger`
 - `io.kestra.plugin.gcp.gcs.UpdateBucket`
