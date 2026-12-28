@@ -100,7 +100,7 @@ dependencies {
     api 'com.google.cloud:google-cloud-dataproc'
     api 'com.google.cloud:google-cloud-vertexai'
     api 'com.google.cloud:google-cloud-dataform'
-    api 'com.google.apis:google-api-services-compute:v1-rev20261016-2.0.0'
+    api 'com.google.apis:google-api-services-compute:v1-rev20261016-2.9.2'
     api 'com.google.cloud:google-cloud-billing'
     api 'com.google.cloud:google-cloud-billingbudgets'
     api 'com.google.cloud:google-cloud-asset'
