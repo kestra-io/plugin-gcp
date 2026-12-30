@@ -9,7 +9,9 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.auth.ServiceAccountSigner;
 import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.ComputeEngineCredentials;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 
@@ -37,7 +39,9 @@ import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 @KestraTest
 class GenerateSignedUrlTest {
@@ -202,7 +206,28 @@ class GenerateSignedUrlTest {
     }
 
     @Test
-    void shouldExplainWhenCredentialsCannotSignUrlsAndWarnPastTwelveHours() throws Exception {
+    void shouldExplainWhenCredentialsCannotSignUrls() throws Exception {
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofValue("gs://my-bucket/file.csv"))
+                .build()
+        );
+        doReturn(new GcpConnection(GoogleCredentials.create(new AccessToken("token", null)), null)).when(task).gcpConnection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("cannot sign URLs"));
+        assertThat(exception.getMessage(), containsString("impersonatedServiceAccount"));
+        assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
+    }
+
+    @Test
+    void shouldWarnPastTwelveHoursAndExplainWhenIamSigningFails() throws Exception {
+        var credentials = mock(ComputeEngineCredentials.class);
+        when(credentials.getAccount()).thenReturn("kestra@example-project.iam.gserviceaccount.com");
+        when(credentials.sign(any(byte[].class))).thenThrow(new ServiceAccountSigner.SigningException("denied", new RuntimeException("missing permission")));
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -211,14 +236,12 @@ class GenerateSignedUrlTest {
                 .duration(Property.ofValue(Duration.ofHours(13)))
                 .build()
         );
-        doReturn(new GcpConnection(GoogleCredentials.create(new AccessToken("token", null)), null)).when(task).gcpConnection(any(RunContext.class));
+        doReturn(new GcpConnection(credentials, null)).when(task).gcpConnection(any(RunContext.class));
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var logs = capture(runContext);
         var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("cannot sign URLs"));
-        assertThat(exception.getMessage(), containsString("impersonatedServiceAccount"));
-        assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
         assertThat(warnings(logs), hasItem(containsString("exceeds 12 hours")));
     }
 

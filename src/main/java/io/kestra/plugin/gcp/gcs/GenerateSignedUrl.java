@@ -81,6 +81,7 @@ import lombok.experimental.SuperBuilder;
                 tasks:
                   - id: create_upload_slot
                     type: io.kestra.plugin.gcp.gcs.GenerateSignedUrl
+                    serviceAccount: "{{ secret('GCP_SERVICE_ACCOUNT_JSON') }}"
                     bucket: partner-ingestion-bucket
                     blob: "inbound/partner_batch_{{ execution.startDate | date('yyyyMMdd') }}.csv"
                     httpMethod: PUT
@@ -102,6 +103,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
     private static final Duration MAX_IAM_SIGNBLOB_TTL = Duration.ofHours(12);
     private static final Duration MAX_V4_TTL = Duration.ofDays(7);
     private static final HttpMethod DEFAULT_HTTP_METHOD = HttpMethod.GET;
+    private static final String CANNOT_SIGN = "The configured credentials cannot sign URLs. Provide a 'serviceAccount' JSON key, configure 'impersonatedServiceAccount', or grant 'iam.serviceAccounts.signBlob' to the service account.";
 
     @Schema(
         title = "Source object URI",
@@ -183,14 +185,6 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
             );
         }
 
-        var conn = this.gcpConnection(runContext);
-        if (!(conn.credentials() instanceof ServiceAccountCredentials) && rDuration.compareTo(MAX_IAM_SIGNBLOB_TTL) > 0) {
-            runContext.logger().warn(
-                "Requested signed URL duration '{}' exceeds 12 hours, the maximum guaranteed lifetime for URLs signed through IAM signBlob (impersonatedServiceAccount or metadata-server credentials). Use a service account key for longer URLs.",
-                rDuration
-            );
-        }
-
         var options = new ArrayList<Storage.SignUrlOption>();
         options.add(Storage.SignUrlOption.withV4Signature());
         options.add(Storage.SignUrlOption.httpMethod(com.google.cloud.storage.HttpMethod.valueOf(rHttpMethod.name())));
@@ -209,7 +203,18 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         var blobInfo = BlobInfo.newBuilder(BlobId.of(target.bucket(), target.blob())).build();
         var expiration = Instant.now().plusSeconds(ttlSeconds);
 
+        var conn = this.gcpConnection(runContext);
         try (var scope = GcpClientProxy.scope(conn); var storage = AbstractGcs.storage(runContext, conn, this.projectId)) {
+            if (!(conn.credentials() instanceof ServiceAccountSigner)) {
+                throw new IllegalStateException(CANNOT_SIGN);
+            }
+            if (!(conn.credentials() instanceof ServiceAccountCredentials) && rDuration.compareTo(MAX_IAM_SIGNBLOB_TTL) > 0) {
+                runContext.logger().warn(
+                    "Requested signed URL duration '{}' exceeds 12 hours, the maximum guaranteed lifetime for URLs signed through IAM signBlob (impersonatedServiceAccount or metadata-server credentials). Use a service account key for longer URLs.",
+                    rDuration
+                );
+            }
+
             var signedUrl = storage.signUrl(
                 blobInfo,
                 ttlSeconds,
@@ -224,11 +229,8 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
                 .blob(target.blob())
                 .headers(Map.copyOf(headers))
                 .build();
-        } catch (IllegalStateException | ServiceAccountSigner.SigningException e) {
-            throw new IllegalStateException(
-                "The configured credentials cannot sign URLs. Provide a 'serviceAccount' JSON key, configure 'impersonatedServiceAccount', or grant 'iam.serviceAccounts.signBlob' to the service account.",
-                e
-            );
+        } catch (ServiceAccountSigner.SigningException e) {
+            throw new IllegalStateException(CANNOT_SIGN, e);
         }
     }
 
