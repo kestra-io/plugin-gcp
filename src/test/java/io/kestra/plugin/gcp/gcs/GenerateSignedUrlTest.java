@@ -4,16 +4,14 @@ import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
-import com.google.auth.ServiceAccountSigner;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
-import com.google.cloud.storage.BlobInfo;
-import com.google.cloud.storage.Storage;
-import com.google.cloud.storage.StorageOptions;
 
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
@@ -21,22 +19,25 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.utils.IdUtils;
 import io.kestra.core.utils.TestsUtils;
+import io.kestra.plugin.gcp.shared.CredentialService.GcpConnection;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.inject.Inject;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 @KestraTest
 class GenerateSignedUrlTest {
@@ -45,7 +46,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldGenerateV4SignedGetUrlFromGsUri() throws Exception {
-        var storage = storageWithInMemoryRsaKey();
+        var conn = serviceAccountKey();
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -54,7 +55,7 @@ class GenerateSignedUrlTest {
                 .duration(Property.ofValue(Duration.ofHours(1)))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(conn).when(task).gcpConnection(any(RunContext.class));
 
         var before = Instant.now();
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -62,7 +63,6 @@ class GenerateSignedUrlTest {
 
         assertThat(output.getBucket(), is("my-bucket"));
         assertThat(output.getBlob(), is("reports/monthly summary.pdf"));
-        assertThat(output.getHttpMethod(), is("GET"));
         assertThat(output.getHeaders(), is(Map.of()));
         assertThat(output.getExpiration(), greaterThan(before.plusSeconds(3590)));
 
@@ -74,7 +74,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldGenerateV4SignedPutUrlWithContentTypeAndHeaders() throws Exception {
-        var storage = storageWithInMemoryRsaKey();
+        var conn = serviceAccountKey();
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -86,14 +86,13 @@ class GenerateSignedUrlTest {
                 .duration(Property.ofValue(Duration.ofHours(4)))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(conn).when(task).gcpConnection(any(RunContext.class));
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of("bucket", "partner-bucket"));
         var output = task.run(runContext);
 
         assertThat(output.getBucket(), is("partner-bucket"));
         assertThat(output.getBlob(), is("inbound/batch.csv"));
-        assertThat(output.getHttpMethod(), is("PUT"));
         assertThat(output.getHeaders(), is(Map.of("Content-Type", "text/csv")));
 
         var url = output.getUri().toString();
@@ -103,7 +102,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldGenerateV4SignedPostUrlWithResumableHeader() throws Exception {
-        var storage = storageWithInMemoryRsaKey();
+        var conn = serviceAccountKey();
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -114,12 +113,11 @@ class GenerateSignedUrlTest {
                 .contentType(Property.ofValue("application/octet-stream"))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(conn).when(task).gcpConnection(any(RunContext.class));
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
         var output = task.run(runContext);
 
-        assertThat(output.getHttpMethod(), is("POST"));
         assertThat(output.getHeaders(), is(Map.of("x-goog-resumable", "start", "Content-Type", "application/octet-stream")));
         var url = output.getUri().toString();
         assertThat(url, containsString("x-goog-resumable"));
@@ -128,7 +126,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldPreserveLiteralPebbleBracesInFromWithoutDoubleRendering() throws Exception {
-        var storage = storageWithInMemoryRsaKey();
+        var conn = serviceAccountKey();
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -136,7 +134,7 @@ class GenerateSignedUrlTest {
                 .from(Property.ofExpression("{{ inputs.uri }}"))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(conn).when(task).gcpConnection(any(RunContext.class));
 
         var runContext = TestsUtils.mockRunContext(
             runContextFactory,
@@ -151,7 +149,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldPreservePlusSignIdenticallyForFromAndBucketBlob() throws Exception {
-        var storageFrom = storageWithInMemoryRsaKey();
+        var connFrom = serviceAccountKey();
         var taskFrom = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -159,12 +157,12 @@ class GenerateSignedUrlTest {
                 .from(Property.ofValue("gs://my-bucket/reports/a+b.csv"))
                 .build()
         );
-        doReturn(storageFrom).when(taskFrom).connection(any(RunContext.class));
+        doReturn(connFrom).when(taskFrom).gcpConnection(any(RunContext.class));
 
         var outputFrom = taskFrom.run(TestsUtils.mockRunContext(runContextFactory, taskFrom, Map.of()));
         assertThat(outputFrom.getBlob(), is("reports/a+b.csv"));
 
-        var storageDirect = storageWithInMemoryRsaKey();
+        var connDirect = serviceAccountKey();
         var taskDirect = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -173,7 +171,7 @@ class GenerateSignedUrlTest {
                 .blob(Property.ofValue("reports/a+b.csv"))
                 .build()
         );
-        doReturn(storageDirect).when(taskDirect).connection(any(RunContext.class));
+        doReturn(connDirect).when(taskDirect).gcpConnection(any(RunContext.class));
 
         var outputDirect = taskDirect.run(TestsUtils.mockRunContext(runContextFactory, taskDirect, Map.of()));
         assertThat(outputDirect.getBlob(), is("reports/a+b.csv"));
@@ -181,7 +179,7 @@ class GenerateSignedUrlTest {
 
     @Test
     void shouldCapDurationToSevenDays() throws Exception {
-        var storage = storageWithInMemoryRsaKey();
+        var conn = serviceAccountKey();
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
@@ -191,7 +189,7 @@ class GenerateSignedUrlTest {
                 .duration(Property.ofValue(Duration.ofDays(30)))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(conn).when(task).gcpConnection(any(RunContext.class));
 
         var before = Instant.now();
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
@@ -204,26 +202,43 @@ class GenerateSignedUrlTest {
     }
 
     @Test
-    void shouldCloseStorageAndExplainWhenCredentialsCannotSignUrls() throws Exception {
-        var storage = mock(Storage.class);
-        when(storage.signUrl(any(BlobInfo.class), anyLong(), any(TimeUnit.class), any(Storage.SignUrlOption[].class)))
-            .thenThrow(new ServiceAccountSigner.SigningException("Cannot sign", new RuntimeException("missing permission")));
-
+    void shouldExplainWhenCredentialsCannotSignUrlsAndWarnPastTwelveHours() throws Exception {
         var task = spy(
             GenerateSignedUrl.builder()
                 .id(IdUtils.create())
                 .type(GenerateSignedUrl.class.getName())
                 .from(Property.ofValue("gs://my-bucket/file.csv"))
+                .duration(Property.ofValue(Duration.ofHours(13)))
                 .build()
         );
-        doReturn(storage).when(task).connection(any(RunContext.class));
+        doReturn(new GcpConnection(GoogleCredentials.create(new AccessToken("token", null)), null)).when(task).gcpConnection(any(RunContext.class));
 
         var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var logs = capture(runContext);
         var exception = assertThrows(IllegalStateException.class, () -> task.run(runContext));
         assertThat(exception.getMessage(), containsString("cannot sign URLs"));
         assertThat(exception.getMessage(), containsString("impersonatedServiceAccount"));
         assertThat(exception.getMessage(), containsString("iam.serviceAccounts.signBlob"));
-        verify(storage).close();
+        assertThat(warnings(logs), hasItem(containsString("exceeds 12 hours")));
+    }
+
+    @Test
+    void shouldNotWarnPastTwelveHoursWithAServiceAccountKey() throws Exception {
+        var task = spy(
+            GenerateSignedUrl.builder()
+                .id(IdUtils.create())
+                .type(GenerateSignedUrl.class.getName())
+                .from(Property.ofValue("gs://my-bucket/file.csv"))
+                .duration(Property.ofValue(Duration.ofHours(13)))
+                .build()
+        );
+        doReturn(serviceAccountKey()).when(task).gcpConnection(any(RunContext.class));
+
+        var runContext = TestsUtils.mockRunContext(runContextFactory, task, Map.of());
+        var logs = capture(runContext);
+        task.run(runContext);
+
+        assertThat(warnings(logs), is(empty()));
     }
 
     @Test
@@ -278,7 +293,7 @@ class GenerateSignedUrlTest {
         assertThat(zeroDurationEx.getMessage(), containsString("at least 1 second"));
     }
 
-    private static Storage storageWithInMemoryRsaKey() throws Exception {
+    private static GcpConnection serviceAccountKey() throws Exception {
         var keyGen = KeyPairGenerator.getInstance("RSA");
         keyGen.initialize(2048);
         var privateKey = (RSAPrivateKey) keyGen.generateKeyPair().getPrivate();
@@ -289,10 +304,17 @@ class GenerateSignedUrlTest {
             .setPrivateKeyId("test-key-id")
             .build();
 
-        return StorageOptions.newBuilder()
-            .setCredentials(credentials)
-            .setProjectId("example-project")
-            .build()
-            .getService();
+        return new GcpConnection(credentials, null);
+    }
+
+    private static ListAppender<ILoggingEvent> capture(RunContext runContext) {
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        ((Logger) runContext.logger()).addAppender(logs);
+        return logs;
+    }
+
+    private static List<String> warnings(ListAppender<ILoggingEvent> logs) {
+        return logs.list.stream().filter(e -> e.getLevel() == Level.WARN).map(ILoggingEvent::getFormattedMessage).toList();
     }
 }

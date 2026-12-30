@@ -14,7 +14,7 @@ Connection properties:
 - `projectId` *(optional)*: Google Cloud project ID.
 - `scopes` *(optional)*: OAuth scopes. Defaults to `https://www.googleapis.com/auth/cloud-platform`.
 - **ADC fallback**: When `serviceAccount` is not provided, tasks fall back to Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, Workload Identity, or GCE metadata).
-- **Signed URL requirement**: `GenerateSignedUrl` requires signing-capable credentials. Provide a `serviceAccount` JSON key, configure `impersonatedServiceAccount`, or grant `iam.serviceAccounts.signBlob` to the service account when using ADC. Note that user and workload-identity credentials cannot sign URLs directly even with `signBlob`, and URLs signed via IAM `signBlob` (ADC or `impersonatedServiceAccount`) are only guaranteed for up to 12 hours instead of the 7-day maximum for service account keys.
+- **Signed URL requirement**: `GenerateSignedUrl` requires signing-capable credentials. Provide a `serviceAccount` JSON key, configure `impersonatedServiceAccount`, or grant `iam.serviceAccounts.signBlob` to the service account when using ADC. Note that user and workload-identity credentials cannot sign URLs directly even with `signBlob`, and URLs signed through IAM `signBlob` (`impersonatedServiceAccount` or metadata-server credentials) are only guaranteed for up to 12 hours instead of the 7-day maximum for service account keys.
 
 ## Tasks
 
