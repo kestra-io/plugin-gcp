@@ -275,7 +275,7 @@ public class Downloads extends AbstractGcs implements RunnableTask<Downloads.Out
             .maxFiles(this.maxFiles)
             .build();
         var conn = this.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, this.projectId)) {
+        try (var scope = GcpClientProxy.scope(conn); var connection = AbstractGcs.storage(runContext, conn, this.projectId, this.enableOpenTelemetryTracing)) {
             List.Output run = task.run(runContext, connection);
 
             boolean rValidateChecksum = runContext.render(this.validateChecksum).as(Boolean.class).orElse(false);

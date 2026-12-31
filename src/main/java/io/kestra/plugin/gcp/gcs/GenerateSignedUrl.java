@@ -161,6 +161,14 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
     @PluginProperty(group = "advanced")
     private Property<String> contentType;
 
+    @Builder.Default
+    @Schema(
+        title = "Whether OpenTelemetry tracing is enabled",
+        description = "When enabled, the underlying SDK will send OpenTelemetry traces to the configured collector, see https://kestra.io/docs/administrator-guide/open-telemetry for more information on how to configure a collector."
+    )
+    @PluginProperty(group = "advanced")
+    protected Property<Boolean> enableOpenTelemetryTracing = Property.ofValue(true);
+
     @Override
     public Output run(RunContext runContext) throws Exception {
         var rFrom = runContext.render(this.from).as(String.class).orElse(null);
@@ -204,7 +212,7 @@ public class GenerateSignedUrl extends AbstractGcs implements RunnableTask<Gener
         var expiration = Instant.now().plusSeconds(ttlSeconds);
 
         var conn = this.gcpConnection(runContext);
-        try (var scope = GcpClientProxy.scope(conn); var storage = AbstractGcs.storage(runContext, conn, this.projectId)) {
+        try (var scope = GcpClientProxy.scope(conn); var storage = AbstractGcs.storage(runContext, conn, this.projectId, this.enableOpenTelemetryTracing)) {
             if (!(conn.credentials() instanceof ServiceAccountSigner)) {
                 throw new IllegalStateException(CANNOT_SIGN);
             }

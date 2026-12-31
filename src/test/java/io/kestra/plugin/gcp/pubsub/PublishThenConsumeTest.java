@@ -38,8 +38,9 @@ import io.micronaut.context.annotation.Value;
 import jakarta.inject.Inject;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.anEmptyMap;
+import static org.hamcrest.Matchers.aMapWithSize;
 import static org.hamcrest.Matchers.emptyString;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
@@ -108,12 +109,15 @@ class PublishThenConsumeTest extends AbstractFlociGcpTest {
                 .toList();
             assertThat(messagesWithData, hasSize(1));
             assertThat(messageData(messagesWithData.getFirst().getData()), is("Hello World"));
-            assertThat(messagesWithData.getFirst().getAttributes(), anEmptyMap());
+            assertThat(messagesWithData.getFirst().getAttributes(), is(aMapWithSize(1)));
+            assertThat(messagesWithData.getFirst().getAttributes(), hasKey("googclient_traceparent"));
 
             var messagesWithAttributes = consumedMessages.stream()
-                .filter(message -> Map.of("key", "value").equals(message.getAttributes()))
+                .filter(message -> "value".equals(message.getAttributes().get("key")))
                 .toList();
             assertThat(messagesWithAttributes, hasSize(1));
+            assertThat(messagesWithAttributes.getFirst().getAttributes(), is(aMapWithSize(2)));
+            assertThat(messagesWithAttributes.getFirst().getAttributes(), hasKey("googclient_traceparent"));
             // Pub/Sub represents an omitted payload as an empty byte string on delivery.
             assertThat(messageData(messagesWithAttributes.getFirst().getData()), is(emptyString()));
 
@@ -172,7 +176,8 @@ class PublishThenConsumeTest extends AbstractFlociGcpTest {
 
             assertThat(consumedMessages, hasSize(1));
             assertThat(consumedMessages.getFirst().getData(), is(Map.of("hello", "world")));
-            assertThat(consumedMessages.getFirst().getAttributes(), anEmptyMap());
+            assertThat(consumedMessages.getFirst().getAttributes(), is(aMapWithSize(1)));
+            assertThat(consumedMessages.getFirst().getAttributes(), hasKey("googclient_traceparent"));
 
             resources.assertSubscriptionAcknowledged(subscription);
         }
@@ -233,12 +238,15 @@ class PublishThenConsumeTest extends AbstractFlociGcpTest {
                 messageWithPayload,
                 hasSize(1)
             );
-            assertThat(messageWithPayload.getFirst().getAttributes(), anEmptyMap());
+            assertThat(messageWithPayload.getFirst().getAttributes(), is(aMapWithSize(1)));
+            assertThat(messageWithPayload.getFirst().getAttributes(), hasKey("googclient_traceparent"));
 
             var messageWithAttributes = consumedMessages.stream()
-                .filter(message -> Map.of("key", "value").equals(message.getAttributes()))
+                .filter(message -> "value".equals(message.getAttributes().get("key")))
                 .toList();
             assertThat(messageWithAttributes, hasSize(1));
+            assertThat(messageWithAttributes.getFirst().getAttributes(), is(aMapWithSize(2)));
+            assertThat(messageWithAttributes.getFirst().getAttributes(), hasKey("googclient_traceparent"));
             assertThat(messageData(messageWithAttributes.getFirst().getData()), is(emptyString()));
 
             resources.assertSubscriptionAcknowledged(subscription);
